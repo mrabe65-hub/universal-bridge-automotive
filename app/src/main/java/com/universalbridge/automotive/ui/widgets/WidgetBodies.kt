@@ -1,7 +1,10 @@
 package com.universalbridge.automotive.ui.widgets
 
 import android.graphics.Bitmap
+import android.graphics.Canvas as AndroidCanvas
 import android.graphics.Color as AndroidColor
+import android.graphics.Paint
+import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.GradientDrawable
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
@@ -10,6 +13,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -24,19 +28,31 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
+import androidx.compose.material.icons.automirrored.rounded.VolumeOff
+import androidx.compose.material.icons.automirrored.rounded.VolumeUp
+import androidx.compose.material.icons.rounded.AddLocationAlt
 import androidx.compose.material.icons.rounded.Call
 import androidx.compose.material.icons.rounded.CallEnd
 import androidx.compose.material.icons.rounded.Cloud
+import androidx.compose.material.icons.rounded.Flag
 import androidx.compose.material.icons.rounded.Merge
 import androidx.compose.material.icons.rounded.MyLocation
-import androidx.compose.material.icons.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.RoundaboutRight
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
+import androidx.compose.material.icons.rounded.Straight
 import androidx.compose.material.icons.rounded.TurnLeft
 import androidx.compose.material.icons.rounded.TurnRight
+import androidx.compose.material.icons.rounded.TurnSharpLeft
+import androidx.compose.material.icons.rounded.TurnSharpRight
+import androidx.compose.material.icons.rounded.TurnSlightLeft
+import androidx.compose.material.icons.rounded.TurnSlightRight
+import androidx.compose.material.icons.rounded.UTurnLeft
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -55,6 +71,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
@@ -69,6 +86,7 @@ import com.universalbridge.automotive.core.model.PlatformType
 import com.universalbridge.automotive.core.model.TurnDirection
 import com.universalbridge.automotive.core.model.UnifiedSessionState
 import com.universalbridge.automotive.core.model.WidgetId
+import com.universalbridge.automotive.core.navigation.TurnByTurnEngine
 import com.universalbridge.automotive.ui.theme.LocalAutomotivePalette
 import com.universalbridge.automotive.ui.theme.PlatformStyle
 import com.universalbridge.automotive.viewmodel.HeadUnitUiState
@@ -83,6 +101,9 @@ import org.osmdroid.views.overlay.TilesOverlay
 data class WidgetActionCallbacks(
     val onSelectRoute: (String, Boolean) -> Unit,
     val onRouteAgendaItem: (CalendarAgendaItem) -> Unit,
+    val onOpenRoutePlanner: () -> Unit,
+    val onToggleTurnList: () -> Unit,
+    val onToggleVoiceGuidance: () -> Unit,
     val onClearLiveRoute: () -> Unit,
     val onOpenExternalNavigation: (String) -> Unit,
     val onTogglePlay: () -> Unit,
@@ -106,6 +127,20 @@ data class WidgetActionCallbacks(
     val onOpenNotificationAccess: () -> Unit,
 )
 
+fun turnIconFor(direction: TurnDirection): ImageVector = when (direction) {
+    TurnDirection.SLIGHT_LEFT -> Icons.Rounded.TurnSlightLeft
+    TurnDirection.LEFT -> Icons.Rounded.TurnLeft
+    TurnDirection.SHARP_LEFT -> Icons.Rounded.TurnSharpLeft
+    TurnDirection.SLIGHT_RIGHT -> Icons.Rounded.TurnSlightRight
+    TurnDirection.RIGHT -> Icons.Rounded.TurnRight
+    TurnDirection.SHARP_RIGHT -> Icons.Rounded.TurnSharpRight
+    TurnDirection.UTURN -> Icons.Rounded.UTurnLeft
+    TurnDirection.ROUNDABOUT -> Icons.Rounded.RoundaboutRight
+    TurnDirection.MERGE -> Icons.Rounded.Merge
+    TurnDirection.ARRIVE -> Icons.Rounded.Flag
+    TurnDirection.DEPART, TurnDirection.STRAIGHT -> Icons.Rounded.Straight
+}
+
 @Composable
 fun WidgetBodyContent(
     widgetId: WidgetId,
@@ -120,7 +155,9 @@ fun WidgetBodyContent(
             state = state,
             uiState = uiState,
             platformStyle = platformStyle,
-            onSelectRoute = { id -> callbacks.onSelectRoute(id, false) },
+            onOpenRoutePlanner = callbacks.onOpenRoutePlanner,
+            onToggleTurnList = callbacks.onToggleTurnList,
+            onToggleVoiceGuidance = callbacks.onToggleVoiceGuidance,
             onClearLiveRoute = callbacks.onClearLiveRoute,
             onOpenExternalNavigation = callbacks.onOpenExternalNavigation,
             onRequestLocationPermission = callbacks.onRequestLocationPermission,
@@ -142,7 +179,6 @@ fun WidgetBodyContent(
             state = state,
             uiState = uiState,
             platformStyle = platformStyle,
-            onCallContact = callbacks.onCallContact,
             onOpenDialer = callbacks.onOpenDialer,
             onEndCall = callbacks.onEndCall,
             onSendQuickReply = callbacks.onSendQuickReply,
@@ -153,7 +189,7 @@ fun WidgetBodyContent(
             state = state,
             platformStyle = platformStyle,
             onSetDriveMode = callbacks.onSetDriveMode,
-            onRouteCharger = { callbacks.onSelectRoute("supercharger", true) },
+            onRouteCharger = callbacks.onOpenRoutePlanner,
         )
 
         WidgetId.CLIMATE_WIDGET -> ClimateWidget(
@@ -189,16 +225,18 @@ private fun NavMapWidget(
     state: UnifiedSessionState,
     uiState: HeadUnitUiState,
     platformStyle: PlatformStyle,
-    onSelectRoute: (String) -> Unit,
+    onOpenRoutePlanner: () -> Unit,
+    onToggleTurnList: () -> Unit,
+    onToggleVoiceGuidance: () -> Unit,
     onClearLiveRoute: () -> Unit,
     onOpenExternalNavigation: (String) -> Unit,
     onRequestLocationPermission: () -> Unit,
 ) {
     val palette = LocalAutomotivePalette.current
     val context = LocalContext.current
-    val route = state.activeRoute()
     val isIos = platformStyle.platform == PlatformType.IOS
     val nav = state.navigation
+    val activeTbt = nav.activeTurnByTurn
     val lat = nav.latitude ?: 37.8199
     val lon = nav.longitude ?: -122.4783
     var recenterTrigger by remember { mutableIntStateOf(0) }
@@ -224,10 +262,10 @@ private fun NavMapWidget(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .clip(RoundedCornerShape(16.dp))
-            .border(1.dp, palette.border, RoundedCornerShape(16.dp)),
+            .clip(RoundedCornerShape(14.dp))
+            .border(1.dp, palette.border, RoundedCornerShape(14.dp)),
     ) {
-        // Real Live OpenStreetMap View (no API key required)
+        // Real Live OpenStreetMap View (unobstructed center, supports multi-stop polylines + numbered stop pins)
         AndroidView(
             factory = { mapView },
             update = { view ->
@@ -235,23 +273,40 @@ private fun NavMapWidget(
                 view.overlayManager.tilesOverlay.setColorFilter(
                     if (palette.isNight) TilesOverlay.INVERT_COLORS else null,
                 )
-
                 view.overlays.clear()
 
-                // Draw live OSRM driving route polyline when navigating to a real geocoded stop
-                if (nav.liveRoutePoints.size >= 2) {
+                // 1. Multi-stop OSRM driving route polyline
+                val routePts = activeTbt?.polylinePoints ?: nav.liveRoutePoints
+                if (routePts.size >= 2) {
                     val polyline = Polyline().apply {
-                        setPoints(nav.liveRoutePoints.map { GeoPoint(it.latitude, it.longitude) })
+                        setPoints(routePts.map { GeoPoint(it.latitude, it.longitude) })
                         outlinePaint.color = if (isIos) AndroidColor.parseColor("#0A84FF") else AndroidColor.parseColor("#4285F4")
-                        outlinePaint.strokeWidth = 12f
+                        outlinePaint.strokeWidth = 11f
                     }
                     view.overlays.add(polyline)
                 }
 
-                // Current vehicle / GPS marker
+                // 2. Numbered destination / stop pins
+                val stopsToDraw = activeTbt?.stops ?: nav.plannedStops
+                stopsToDraw.forEachIndexed { idx, stop ->
+                    val isFinal = idx == stopsToDraw.lastIndex
+                    val pinMarker = Marker(view).apply {
+                        position = GeoPoint(stop.latitude, stop.longitude)
+                        setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
+                        title = "${idx + 1}. ${stop.name}"
+                        icon = createStopPinDrawable(
+                            context = context,
+                            label = if (isFinal) "F" else "${idx + 1}",
+                            bgColor = if (isFinal) AndroidColor.parseColor("#EF4444") else AndroidColor.parseColor("#0A84FF"),
+                        )
+                    }
+                    view.overlays.add(pinMarker)
+                }
+
+                // 3. Current vehicle / live GPS blue marker
                 val dotDrawable = GradientDrawable().apply {
                     shape = GradientDrawable.OVAL
-                    setSize(36, 36)
+                    setSize(34, 34)
                     setColor(if (isIos) AndroidColor.parseColor("#0A84FF") else AndroidColor.parseColor("#1A73E8"))
                     setStroke(6, AndroidColor.WHITE)
                 }
@@ -263,7 +318,6 @@ private fun NavMapWidget(
                 }
                 view.overlays.add(marker)
 
-                // Re-center on GPS updates or explicit recenter tap
                 if (nav.gpsActive || recenterTrigger > 0) {
                     view.controller.animateTo(point)
                 }
@@ -272,105 +326,248 @@ private fun NavMapWidget(
             modifier = Modifier.fillMaxSize(),
         )
 
-        // Top Overlay: Live Navigation Status + Speedometer Pill
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(8.dp)
-                .align(Alignment.TopStart),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.Top,
-        ) {
+        // =====================================================================
+        // TOP OVERLAY: Compact Turn-by-Turn Maneuver Strip OR Clean GPS Bar
+        // =====================================================================
+        if (activeTbt != null) {
+            val step = activeTbt.currentStep
+            val maneuverDist = TurnByTurnEngine.formatDistanceImperial(activeTbt.nextManeuverDistanceMeters)
             val bannerBg = when {
-                isIos -> palette.surface.copy(alpha = 0.92f)
+                isIos -> palette.surface.copy(alpha = 0.94f)
                 platformStyle.platform == PlatformType.ANDROID -> Color(0xFF1E8E3E)
                 else -> Color(0xFFB45309)
             }
             val bannerFg = if (isIos) palette.text else Color.White
 
-            Surface(
-                color = bannerBg,
-                shape = RoundedCornerShape(14.dp),
-                border = BorderStroke(1.dp, palette.border),
-                modifier = Modifier.weight(1f, fill = false),
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(6.dp)
+                    .align(Alignment.TopCenter),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    val turnIcon = when (route.turnDirection) {
-                        TurnDirection.LEFT -> Icons.Rounded.TurnLeft
-                        TurnDirection.MERGE -> Icons.Rounded.Merge
-                        else -> Icons.Rounded.TurnRight
-                    }
-                    Box(
-                        modifier = Modifier
-                            .size(28.dp)
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(if (isIos) platformStyle.accent else Color.White.copy(alpha = 0.16f)),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(turnIcon, contentDescription = null, tint = Color.White, modifier = Modifier.size(17.dp))
-                    }
-                    Column {
-                        Text(
-                            text = nav.liveDestinationName ?: if (nav.gpsActive) nav.locationLabel else route.distanceToTurn,
-                            color = bannerFg,
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        Text(
-                            text = nav.liveDestinationSummary
-                                ?: if (nav.gpsActive) "OpenStreetMap · Live GPS Lock" else route.nextTurn,
-                            color = if (isIos) palette.muted else Color.White.copy(alpha = 0.92f),
-                            fontSize = 12.sp,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                }
-            }
-
-            Spacer(Modifier.width(6.dp))
-
-            Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Surface(
-                    color = palette.surface.copy(alpha = 0.93f),
+                    color = bannerBg,
                     shape = RoundedCornerShape(12.dp),
                     border = BorderStroke(1.dp, palette.border),
+                    modifier = Modifier
+                        .weight(1f)
+                        .clickable(onClick = onToggleTurnList),
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        if (nav.gpsActive) {
-                            Box(
-                                modifier = Modifier
-                                    .size(7.dp)
-                                    .clip(CircleShape)
-                                    .background(Color(0xFF34D399)),
+                        Box(
+                            modifier = Modifier
+                                .size(26.dp)
+                                .clip(RoundedCornerShape(7.dp))
+                                .background(if (isIos) platformStyle.accent else Color.White.copy(alpha = 0.18f)),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = turnIconFor(step?.turnDirection ?: TurnDirection.STRAIGHT),
+                                contentDescription = null,
+                                tint = Color.White,
+                                modifier = Modifier.size(16.dp),
                             )
                         }
-                        Text(
-                            text = if (nav.speedMph == 0) "0 mph · P" else "${nav.speedMph} mph",
-                            color = palette.text,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.SemiBold,
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = if (activeTbt.arrived) {
+                                    "Arrived · ${activeTbt.finalDestination?.name ?: "Destination"}"
+                                } else {
+                                    "$maneuverDist · ${step?.instruction ?: "Follow route"}"
+                                },
+                                color = bannerFg,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            val nextInstruction = activeTbt.nextStep?.instruction
+                            if (!activeTbt.arrived && !nextInstruction.isNullOrBlank()) {
+                                Text(
+                                    text = "Then: $nextInstruction",
+                                    color = if (isIos) palette.muted else Color.White.copy(alpha = 0.85f),
+                                    fontSize = 11.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // Voice Guidance Mute/Unmute Toggle
+                Surface(
+                    color = palette.surface.copy(alpha = 0.93f),
+                    shape = CircleShape,
+                    border = BorderStroke(1.dp, palette.border),
+                    modifier = Modifier
+                        .size(32.dp)
+                        .clickable(onClick = onToggleVoiceGuidance),
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = if (nav.voiceGuidanceEnabled) {
+                                Icons.AutoMirrored.Rounded.VolumeUp
+                            } else {
+                                Icons.AutoMirrored.Rounded.VolumeOff
+                            },
+                            contentDescription = "Toggle voice guidance",
+                            tint = if (nav.voiceGuidanceEnabled) platformStyle.accent else palette.muted,
+                            modifier = Modifier.size(16.dp),
                         )
                     }
                 }
 
-                // Recenter Map Button
+                // Compact Speed Pill
+                SpeedPill(speedMph = nav.speedMph, gpsActive = nav.gpsActive)
+            }
+        } else {
+            // Free-Drive Map Mode (NO San Francisco demo card covering the live map!)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(6.dp)
+                    .align(Alignment.TopCenter),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Surface(
+                    color = palette.surface.copy(alpha = 0.92f),
+                    shape = RoundedCornerShape(10.dp),
+                    border = BorderStroke(1.dp, palette.border),
+                    modifier = Modifier
+                        .weight(1f)
+                        .clickable(onClick = onOpenRoutePlanner),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Icon(Icons.Rounded.Search, contentDescription = null, tint = platformStyle.accent, modifier = Modifier.size(15.dp))
+                        Text(
+                            text = nav.routeStatusMessage
+                                ?: if (nav.gpsActive) "${nav.locationLabel} · Where to?" else "Where to? Add stops",
+                            color = palette.text,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                }
+
+                if (!uiState.hasLocationPermission) {
+                    Surface(
+                        color = platformStyle.accent,
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.clickable(onClick = onRequestLocationPermission),
+                    ) {
+                        Text(
+                            text = "GPS",
+                            color = Color.White,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp),
+                        )
+                    }
+                } else {
+                    SpeedPill(speedMph = nav.speedMph, gpsActive = nav.gpsActive)
+                }
+            }
+        }
+
+        // =====================================================================
+        // BOTTOM OVERLAY: Slim Active Trip Strip OR Tiny Floating Recenter + Stops Pill
+        // =====================================================================
+        if (activeTbt != null) {
+            val etaStr = TurnByTurnEngine.formatDurationMinutes(activeTbt.remainingDurationSec)
+            val distStr = TurnByTurnEngine.formatDistanceImperial(activeTbt.remainingDistanceMeters)
+            val stopLabel = if (activeTbt.stops.size > 1) " · ${activeTbt.stops.size} stops" else ""
+
+            Surface(
+                color = palette.surface.copy(alpha = 0.94f),
+                shape = RoundedCornerShape(12.dp),
+                border = BorderStroke(1.dp, palette.border),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(6.dp)
+                    .align(Alignment.BottomCenter),
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Text(
+                        text = if (activeTbt.arrived) "Trip complete" else "$etaStr · $distStr$stopLabel",
+                        color = palette.text,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                    CompactMapChip("Turns", palette.surfaceAlt, palette.text, onClick = onToggleTurnList)
+                    CompactMapChip("+ Stop", platformStyle.accent, Color.White, onClick = onOpenRoutePlanner)
+                    activeTbt.finalDestination?.let { dest ->
+                        Surface(
+                            color = palette.surfaceAlt,
+                            shape = RoundedCornerShape(8.dp),
+                            modifier = Modifier
+                                .size(26.dp)
+                                .clickable { onOpenExternalNavigation(dest.name) },
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    Icons.AutoMirrored.Rounded.OpenInNew,
+                                    contentDescription = "Open in Maps app",
+                                    tint = palette.text,
+                                    modifier = Modifier.size(14.dp),
+                                )
+                            }
+                        }
+                    }
+                    CompactMapChip("End", Color(0xFFEF4444), Color.White, onClick = onClearLiveRoute)
+                }
+            }
+        } else {
+            // Minimal floating corner buttons in Free-Drive mode so ~88% of OpenStreetMap stays open!
+            Row(
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Surface(
+                    color = platformStyle.secondary,
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.clickable(onClick = onOpenRoutePlanner),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Icon(Icons.Rounded.AddLocationAlt, contentDescription = null, tint = Color.White, modifier = Modifier.size(14.dp))
+                        Text("Navigate / Stops", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+
                 Surface(
                     color = palette.surface.copy(alpha = 0.92f),
                     shape = CircleShape,
                     border = BorderStroke(1.dp, palette.border),
                     modifier = Modifier
-                        .size(34.dp)
+                        .size(32.dp)
                         .clickable {
                             recenterTrigger += 1
                             mapView.controller.animateTo(GeoPoint(lat, lon))
@@ -381,123 +578,94 @@ private fun NavMapWidget(
                             Icons.Rounded.MyLocation,
                             contentDescription = "Recenter map",
                             tint = platformStyle.accent,
-                            modifier = Modifier.size(18.dp),
+                            modifier = Modifier.size(17.dp),
                         )
-                    }
-                }
-            }
-        }
-
-        // Bottom Overlay: GPS Permission Chip OR Live Destination / Quick Route Chips
-        Surface(
-            color = palette.surface.copy(alpha = 0.93f),
-            shape = RoundedCornerShape(14.dp),
-            border = BorderStroke(1.dp, palette.border),
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(8.dp)
-                .align(Alignment.BottomCenter),
-        ) {
-            Column(
-                modifier = Modifier.padding(9.dp),
-                verticalArrangement = Arrangement.spacedBy(7.dp),
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = nav.liveDestinationName ?: route.destination,
-                            color = palette.text,
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        Text(
-                            text = nav.liveDestinationSummary
-                                ?: "${route.etaMinutes} min · ${route.remainingDistance} · OSM",
-                            color = palette.muted,
-                            fontSize = 12.sp,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-
-                    if (!uiState.hasLocationPermission) {
-                        Surface(
-                            color = platformStyle.accent,
-                            shape = RoundedCornerShape(999.dp),
-                            modifier = Modifier.clickable(onClick = onRequestLocationPermission),
-                        ) {
-                            Text(
-                                text = "Enable GPS",
-                                color = Color.White,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                            )
-                        }
-                    } else if (nav.liveDestinationName != null) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Surface(
-                                color = platformStyle.accent,
-                                shape = RoundedCornerShape(8.dp),
-                                modifier = Modifier.clickable {
-                                    onOpenExternalNavigation(nav.liveDestinationName)
-                                },
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                ) {
-                                    Icon(Icons.Rounded.OpenInNew, contentDescription = null, tint = Color.White, modifier = Modifier.size(13.dp))
-                                    Text("Maps App", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                                }
-                            }
-                            Surface(
-                                color = palette.surfaceAlt,
-                                shape = RoundedCornerShape(8.dp),
-                                modifier = Modifier.clickable(onClick = onClearLiveRoute),
-                            ) {
-                                Text("Clear", color = palette.text, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp))
-                            }
-                        }
-                    } else {
-                        LiveStatusPill(isLive = nav.gpsActive, liveLabel = "LIVE GPS", sampleLabel = platformStyle.mapsLabel)
-                    }
-                }
-
-                if (nav.liveDestinationName == null) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        nav.routes.forEach { candidate ->
-                            val active = candidate.id == route.id
-                            Surface(
-                                color = if (active) platformStyle.accent else palette.surfaceAlt,
-                                shape = RoundedCornerShape(9.dp),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .clickable { onSelectRoute(candidate.id) },
-                            ) {
-                                Text(
-                                    text = candidate.shortName,
-                                    color = if (active) Color.White else palette.muted,
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.Medium,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 5.dp),
-                                )
-                            }
-                        }
                     }
                 }
             }
         }
     }
+}
+
+@Composable
+private fun SpeedPill(speedMph: Int, gpsActive: Boolean) {
+    val palette = LocalAutomotivePalette.current
+    Surface(
+        color = palette.surface.copy(alpha = 0.93f),
+        shape = RoundedCornerShape(10.dp),
+        border = BorderStroke(1.dp, palette.border),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            if (gpsActive) {
+                Box(
+                    modifier = Modifier
+                        .size(6.dp)
+                        .clip(CircleShape)
+                        .background(Color(0xFF34D399)),
+                )
+            }
+            Text(
+                text = if (speedMph == 0) "0 mph" else "$speedMph mph",
+                color = palette.text,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.SemiBold,
+            )
+        }
+    }
+}
+
+@Composable
+private fun CompactMapChip(
+    label: String,
+    bg: Color,
+    fg: Color,
+    onClick: () -> Unit,
+) {
+    Surface(
+        color = bg,
+        shape = RoundedCornerShape(8.dp),
+        modifier = Modifier.clickable(onClick = onClick),
+    ) {
+        Text(
+            text = label,
+            color = fg,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.SemiBold,
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+        )
+    }
+}
+
+private fun createStopPinDrawable(
+    context: android.content.Context,
+    label: String,
+    bgColor: Int,
+): BitmapDrawable {
+    val sizePx = 46
+    val bmp = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888)
+    val canvas = AndroidCanvas(bmp)
+    val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = bgColor }
+    val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = AndroidColor.WHITE
+        style = Paint.Style.STROKE
+        strokeWidth = 4f
+    }
+    val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = AndroidColor.WHITE
+        textSize = 20f
+        textAlign = Paint.Align.CENTER
+        isFakeBoldText = true
+    }
+    val radius = sizePx / 2f - 3f
+    canvas.drawCircle(sizePx / 2f, sizePx / 2f, radius, bgPaint)
+    canvas.drawCircle(sizePx / 2f, sizePx / 2f, radius, borderPaint)
+    val yOffset = (sizePx / 2f) - ((textPaint.descent() + textPaint.ascent()) / 2f)
+    canvas.drawText(label, sizePx / 2f, yOffset, textPaint)
+    return BitmapDrawable(context.resources, bmp)
 }
 
 @Composable
@@ -529,218 +697,226 @@ private fun MediaPlayerWidget(
     val elapsedSec = if (isLive) media.liveElapsedSec else media.elapsedSec
     val progress = if (durationSec > 0) (elapsedSec.toFloat() / durationSec).coerceIn(0f, 1f) else 0f
 
-    Column(
-        modifier = Modifier.fillMaxSize(),
-        verticalArrangement = Arrangement.SpaceBetween,
-    ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        // Adapt sizes to compact phone-landscape card height (< 235dp) so nothing clips!
+        val compact = maxHeight < 235.dp
+        val artSize = if (compact) 46.dp else 64.dp
+        val skipSize = if (compact) 38.dp else 44.dp
+        val playSize = if (compact) 44.dp else 54.dp
+
+        Column(
+            modifier = Modifier.fillMaxSize(),
+            verticalArrangement = Arrangement.SpaceBetween,
         ) {
-            if (isLive && liveAlbumArt != null) {
-                Image(
-                    bitmap = liveAlbumArt.asImageBitmap(),
-                    contentDescription = "Album art",
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier
-                        .size(68.dp)
-                        .clip(RoundedCornerShape(14.dp)),
-                )
-            } else {
-                Box(
-                    modifier = Modifier
-                        .size(68.dp)
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(
-                            Brush.linearGradient(
-                                listOf(Color(track.primaryColorHex), Color(track.secondaryColorHex)),
-                            ),
-                        ),
-                    contentAlignment = Alignment.Center,
-                ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                if (isLive && liveAlbumArt != null) {
+                    Image(
+                        bitmap = liveAlbumArt.asImageBitmap(),
+                        contentDescription = "Album art",
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .size(artSize)
+                            .clip(RoundedCornerShape(12.dp)),
+                    )
+                } else {
                     Box(
                         modifier = Modifier
-                            .size(22.dp)
-                            .border(2.dp, Color.White.copy(alpha = 0.7f), CircleShape),
+                            .size(artSize)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(
+                                Brush.linearGradient(
+                                    listOf(Color(track.primaryColorHex), Color(track.secondaryColorHex)),
+                                ),
+                            ),
                         contentAlignment = Alignment.Center,
                     ) {
                         Box(
                             modifier = Modifier
-                                .size(6.dp)
-                                .clip(CircleShape)
-                                .background(Color.White),
-                        )
+                                .size(18.dp)
+                                .border(2.dp, Color.White.copy(alpha = 0.7f), CircleShape),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(5.dp)
+                                    .clip(CircleShape)
+                                    .background(Color.White),
+                            )
+                        }
                     }
                 }
-            }
 
-            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Text(
+                            text = displaySource,
+                            color = platformStyle.mediaAccent,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        if (isLive) {
+                            LiveStatusPill(isLive = true, liveLabel = "LIVE", sampleLabel = "")
+                        }
+                    }
                     Text(
-                        text = displaySource,
-                        color = platformStyle.mediaAccent,
-                        fontSize = 12.sp,
+                        text = displayTitle,
+                        color = palette.text,
+                        fontSize = if (compact) 14.sp else 16.sp,
                         fontWeight = FontWeight.SemiBold,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
-                    if (isLive) {
-                        LiveStatusPill(isLive = true, liveLabel = "LIVE", sampleLabel = "")
-                    }
-                }
-                Text(
-                    text = displayTitle,
-                    color = palette.text,
-                    fontSize = 16.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Text(
-                    text = displayArtist,
-                    color = palette.muted,
-                    fontSize = 12.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-        }
-
-        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(8.dp)
-                    .clip(RoundedCornerShape(999.dp))
-                    .background(palette.border),
-            ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth(progress)
-                        .height(8.dp)
-                        .clip(RoundedCornerShape(999.dp))
-                        .background(platformStyle.mediaAccent),
-                )
-            }
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Text(
-                    text = formatDuration(elapsedSec),
-                    color = palette.muted,
-                    fontSize = 12.sp,
-                    fontFamily = FontFamily.Monospace,
-                )
-                Text(
-                    text = if (durationSec > 0) formatDuration(durationSec) else "--:--",
-                    color = palette.muted,
-                    fontSize = 12.sp,
-                    fontFamily = FontFamily.Monospace,
-                )
-            }
-        }
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.Center,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            IconButton(
-                onClick = onPrevTrack,
-                modifier = Modifier
-                    .size(46.dp)
-                    .clip(CircleShape)
-                    .background(palette.surfaceAlt),
-            ) {
-                Icon(Icons.Rounded.SkipPrevious, contentDescription = "Previous track", tint = palette.text)
-            }
-            Spacer(Modifier.width(18.dp))
-            IconButton(
-                onClick = onTogglePlay,
-                modifier = Modifier
-                    .size(56.dp)
-                    .clip(CircleShape)
-                    .background(platformStyle.mediaAccent),
-            ) {
-                Icon(
-                    imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                    contentDescription = "Play or pause",
-                    tint = Color.White,
-                    modifier = Modifier.size(28.dp),
-                )
-            }
-            Spacer(Modifier.width(18.dp))
-            IconButton(
-                onClick = onNextTrack,
-                modifier = Modifier
-                    .size(46.dp)
-                    .clip(CircleShape)
-                    .background(palette.surfaceAlt),
-            ) {
-                Icon(Icons.Rounded.SkipNext, contentDescription = "Next track", tint = palette.text)
-            }
-        }
-
-        if (!uiState.hasNotificationAccess) {
-            Surface(
-                color = palette.surfaceAlt,
-                shape = RoundedCornerShape(10.dp),
-                border = BorderStroke(1.dp, palette.border),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable(onClick = onOpenNotificationAccess),
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
                     Text(
-                        text = "Connect Spotify / YouTube Music / Apple Music",
+                        text = displayArtist,
                         color = palette.muted,
                         fontSize = 12.sp,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f),
                     )
-                    Spacer(Modifier.width(8.dp))
-                    Text("Enable", color = platformStyle.accent, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                 }
             }
-        } else if (isLive) {
-            Text(
-                text = "Controlling live media session from $displaySource.",
-                color = palette.muted,
-                fontSize = 12.sp,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        } else {
+
+            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(6.dp)
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(palette.border),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(progress)
+                            .height(6.dp)
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(platformStyle.mediaAccent),
+                    )
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text(
+                        text = formatDuration(elapsedSec),
+                        color = palette.muted,
+                        fontSize = 11.sp,
+                        fontFamily = FontFamily.Monospace,
+                    )
+                    Text(
+                        text = if (durationSec > 0) formatDuration(durationSec) else "--:--",
+                        color = palette.muted,
+                        fontSize = 11.sp,
+                        fontFamily = FontFamily.Monospace,
+                    )
+                }
+            }
+
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                horizontalArrangement = Arrangement.Center,
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                media.tracks.forEachIndexed { idx, candidate ->
-                    val selected = idx == media.currentTrackIndex
-                    Surface(
-                        color = if (selected) platformStyle.mediaAccent else palette.surfaceAlt,
-                        shape = RoundedCornerShape(10.dp),
-                        modifier = Modifier
-                            .weight(1f)
-                            .clickable { onSelectTrack(idx) },
+                IconButton(
+                    onClick = onPrevTrack,
+                    modifier = Modifier
+                        .size(skipSize)
+                        .clip(CircleShape)
+                        .background(palette.surfaceAlt),
+                ) {
+                    Icon(Icons.Rounded.SkipPrevious, contentDescription = "Previous track", tint = palette.text, modifier = Modifier.size(20.dp))
+                }
+                Spacer(Modifier.width(16.dp))
+                IconButton(
+                    onClick = onTogglePlay,
+                    modifier = Modifier
+                        .size(playSize)
+                        .clip(CircleShape)
+                        .background(platformStyle.mediaAccent),
+                ) {
+                    Icon(
+                        imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                        contentDescription = "Play or pause",
+                        tint = Color.White,
+                        modifier = Modifier.size(24.dp),
+                    )
+                }
+                Spacer(Modifier.width(16.dp))
+                IconButton(
+                    onClick = onNextTrack,
+                    modifier = Modifier
+                        .size(skipSize)
+                        .clip(CircleShape)
+                        .background(palette.surfaceAlt),
+                ) {
+                    Icon(Icons.Rounded.SkipNext, contentDescription = "Next track", tint = palette.text, modifier = Modifier.size(20.dp))
+                }
+            }
+
+            if (!uiState.hasNotificationAccess) {
+                Surface(
+                    color = palette.surfaceAlt,
+                    shape = RoundedCornerShape(9.dp),
+                    border = BorderStroke(1.dp, palette.border),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable(onClick = onOpenNotificationAccess),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Text(
-                            text = candidate.title,
-                            color = if (selected) Color.White else palette.muted,
+                            text = "Connect Spotify / YouTube Music",
+                            color = palette.muted,
                             fontSize = 12.sp,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 7.dp),
+                            modifier = Modifier.weight(1f),
                         )
+                        Spacer(Modifier.width(6.dp))
+                        Text("Enable", color = platformStyle.accent, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+            } else if (isLive) {
+                Text(
+                    text = "Live control · $displaySource",
+                    color = palette.muted,
+                    fontSize = 12.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            } else {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                ) {
+                    media.tracks.forEachIndexed { idx, candidate ->
+                        val selected = idx == media.currentTrackIndex
+                        Surface(
+                            color = if (selected) platformStyle.mediaAccent else palette.surfaceAlt,
+                            shape = RoundedCornerShape(8.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .clickable { onSelectTrack(idx) },
+                        ) {
+                            Text(
+                                text = candidate.title,
+                                color = if (selected) Color.White else palette.muted,
+                                fontSize = 11.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 5.dp),
+                            )
+                        }
                     }
                 }
             }
@@ -753,7 +929,6 @@ private fun CommsHubWidget(
     state: UnifiedSessionState,
     uiState: HeadUnitUiState,
     platformStyle: PlatformStyle,
-    onCallContact: (String) -> Unit,
     onOpenDialer: () -> Unit,
     onEndCall: () -> Unit,
     onSendQuickReply: (String, String?) -> Unit,
@@ -771,33 +946,18 @@ private fun CommsHubWidget(
         if (activeCall != null) {
             Surface(
                 color = palette.surfaceAlt,
-                shape = RoundedCornerShape(16.dp),
+                shape = RoundedCornerShape(14.dp),
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Row(
-                    modifier = Modifier.padding(16.dp),
+                    modifier = Modifier.padding(12.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "Hands-Free Call Connected",
-                            color = Color(0xFF34D399),
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.SemiBold,
-                        )
-                        Text(
-                            text = activeCall,
-                            color = palette.text,
-                            fontSize = 18.sp,
-                            fontWeight = FontWeight.Bold,
-                        )
-                        Text(
-                            text = formatDuration(comms.callDurationSec),
-                            color = palette.muted,
-                            fontSize = 12.sp,
-                            fontFamily = FontFamily.Monospace,
-                        )
+                        Text("Hands-Free Call Connected", color = Color(0xFF34D399), fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                        Text(activeCall, color = palette.text, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                        Text(formatDuration(comms.callDurationSec), color = palette.muted, fontSize = 12.sp, fontFamily = FontFamily.Monospace)
                     }
                     Button(
                         onClick = onEndCall,
@@ -805,7 +965,7 @@ private fun CommsHubWidget(
                         shape = RoundedCornerShape(999.dp),
                     ) {
                         Icon(Icons.Rounded.CallEnd, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(6.dp))
+                        Spacer(Modifier.width(4.dp))
                         Text("End", fontSize = 12.sp)
                     }
                 }
@@ -815,18 +975,14 @@ private fun CommsHubWidget(
                 modifier = Modifier
                     .weight(1f)
                     .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    LiveStatusPill(
-                        isLive = comms.messagesAreLive,
-                        liveLabel = "LIVE MESSAGES",
-                        sampleLabel = "SAMPLE MESSAGES",
-                    )
+                    LiveStatusPill(isLive = comms.messagesAreLive, liveLabel = "LIVE MESSAGES", sampleLabel = "SAMPLE MESSAGES")
                     if (!uiState.hasNotificationAccess) {
                         Text(
                             text = "Enable Live Access",
@@ -839,30 +995,19 @@ private fun CommsHubWidget(
                 }
 
                 if (comms.messagesAreLive && comms.messages.isEmpty()) {
-                    Surface(
-                        color = palette.surfaceAlt,
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
+                    Surface(color = palette.surfaceAlt, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth()) {
                         Text(
-                            text = "All caught up — new SMS, WhatsApp, or chat notifications will appear here automatically.",
+                            text = "All caught up — new SMS, WhatsApp, or chat notifications will appear here.",
                             color = palette.muted,
                             fontSize = 12.sp,
-                            modifier = Modifier.padding(12.dp),
+                            modifier = Modifier.padding(10.dp),
                         )
                     }
                 } else {
                     comms.messages.take(2).forEachIndexed { idx, msg ->
-                        Surface(
-                            color = palette.surfaceAlt,
-                            shape = RoundedCornerShape(14.dp),
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
-                            Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                ) {
+                        Surface(color = palette.surfaceAlt, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth()) {
+                            Column(modifier = Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                                     Text(
                                         text = if (msg.appLabel != null) "${msg.sender} · ${msg.appLabel}" else msg.sender,
                                         color = palette.text,
@@ -873,7 +1018,7 @@ private fun CommsHubWidget(
                                         modifier = Modifier.weight(1f),
                                     )
                                     Spacer(Modifier.width(6.dp))
-                                    Text(msg.timestamp, color = palette.muted, fontSize = 12.sp)
+                                    Text(msg.timestamp, color = palette.muted, fontSize = 11.sp)
                                 }
                                 Text(
                                     text = if (idx == 0 && !comms.messagesAreLive && comms.lastMessageReply != null) {
@@ -883,7 +1028,7 @@ private fun CommsHubWidget(
                                     },
                                     color = palette.muted,
                                     fontSize = 12.sp,
-                                    maxLines = 2,
+                                    maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                 )
                             }
@@ -893,43 +1038,39 @@ private fun CommsHubWidget(
             }
         }
 
-        Spacer(Modifier.height(8.dp))
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
+        Spacer(Modifier.height(6.dp))
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             Surface(
                 color = palette.surfaceAlt,
-                shape = RoundedCornerShape(12.dp),
+                shape = RoundedCornerShape(10.dp),
                 modifier = Modifier
                     .weight(1.2f)
                     .clickable { onSendQuickReply("On my way!", firstReplyableKey) },
             ) {
                 Text(
-                    text = if (firstReplyableKey != null) "Send Live \"On my way!\"" else "Reply \"On my way\"",
+                    text = if (firstReplyableKey != null) "Send \"On my way!\"" else "Reply \"On my way\"",
                     color = palette.text,
                     fontSize = 12.sp,
                     fontWeight = FontWeight.Medium,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
+                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 8.dp),
                 )
             }
             Surface(
                 color = platformStyle.secondary,
-                shape = RoundedCornerShape(12.dp),
+                shape = RoundedCornerShape(10.dp),
                 modifier = Modifier
-                    .weight(0.9f)
+                    .weight(0.8f)
                     .clickable(onClick = onOpenDialer),
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.Center,
                 ) {
                     Icon(Icons.Rounded.Call, contentDescription = null, tint = Color.White, modifier = Modifier.size(14.dp))
-                    Spacer(Modifier.width(5.dp))
+                    Spacer(Modifier.width(4.dp))
                     Text("Phone", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                 }
             }
@@ -948,7 +1089,9 @@ private fun EvTelemetryWidget(
     val v = state.vehicle
 
     Column(
-        modifier = Modifier.fillMaxSize(),
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.SpaceBetween,
     ) {
         Row(
@@ -957,42 +1100,38 @@ private fun EvTelemetryWidget(
             verticalAlignment = Alignment.Bottom,
         ) {
             Column {
-                Text("ESTIMATED EV RANGE (DEMO)", color = palette.muted, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                Text("EV RANGE (DEMO)", color = palette.muted, fontSize = 11.sp, fontWeight = FontWeight.Medium)
                 Row(verticalAlignment = Alignment.Bottom) {
-                    Text("${v.rangeMiles}", color = palette.text, fontSize = 30.sp, fontWeight = FontWeight.Bold)
+                    Text("${v.rangeMiles}", color = palette.text, fontSize = 24.sp, fontWeight = FontWeight.Bold)
                     Spacer(Modifier.width(4.dp))
-                    Text("mi", color = palette.muted, fontSize = 14.sp, modifier = Modifier.padding(bottom = 4.dp))
+                    Text("mi", color = palette.muted, fontSize = 13.sp, modifier = Modifier.padding(bottom = 3.dp))
                 }
             }
             Column(horizontalAlignment = Alignment.End) {
-                Text("${v.chargePercent}% Charge", color = Color(0xFF34D399), fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-                Text("${v.efficiencyMiPerKwh} mi/kWh avg", color = palette.muted, fontSize = 12.sp)
+                Text("${v.chargePercent}% Charge", color = Color(0xFF34D399), fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                Text("${v.efficiencyMiPerKwh} mi/kWh", color = palette.muted, fontSize = 11.sp)
             }
         }
 
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(10.dp)
+                    .height(8.dp)
                     .clip(RoundedCornerShape(999.dp))
                     .background(palette.border),
             ) {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth(v.chargePercent / 100f)
-                        .height(10.dp)
+                        .height(8.dp)
                         .clip(RoundedCornerShape(999.dp))
                         .background(Brush.horizontalGradient(listOf(Color(0xFF10B981), Color(0xFF34D399)))),
                 )
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                MetricTile("Tire Pressure", "42 PSI · Normal", Modifier.weight(1f))
-                MetricTile(
-                    "Regen Braking",
-                    if (v.driveMode == DriveMode.ECO) "High (One-Pedal)" else "Standard",
-                    Modifier.weight(1f),
-                )
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                MetricTile("Tires", "42 PSI · OK", Modifier.weight(1f))
+                MetricTile("Regen", if (v.driveMode == DriveMode.ECO) "One-Pedal" else "Standard", Modifier.weight(1f))
             }
         }
 
@@ -1003,41 +1142,36 @@ private fun EvTelemetryWidget(
         ) {
             Row(
                 modifier = Modifier
-                    .clip(RoundedCornerShape(12.dp))
+                    .clip(RoundedCornerShape(10.dp))
                     .background(palette.surfaceAlt)
-                    .padding(3.dp),
+                    .padding(2.dp),
                 horizontalArrangement = Arrangement.spacedBy(2.dp),
             ) {
                 DriveMode.entries.forEach { mode ->
                     val selected = v.driveMode == mode
                     Box(
                         modifier = Modifier
-                            .clip(RoundedCornerShape(9.dp))
+                            .clip(RoundedCornerShape(8.dp))
                             .background(if (selected) platformStyle.secondary else Color.Transparent)
                             .clickable { onSetDriveMode(mode) }
-                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                            .padding(horizontal = 8.dp, vertical = 5.dp),
                     ) {
-                        Text(
-                            text = mode.label,
-                            color = if (selected) Color.White else palette.muted,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.SemiBold,
-                        )
+                        Text(mode.label, color = if (selected) Color.White else palette.muted, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
                     }
                 }
             }
 
             Surface(
                 color = Color(0xFFF59E0B),
-                shape = RoundedCornerShape(12.dp),
+                shape = RoundedCornerShape(10.dp),
                 modifier = Modifier.clickable(onClick = onRouteCharger),
             ) {
                 Text(
-                    text = "Route Charger",
+                    text = "Find Charger",
                     color = Color.Black,
-                    fontSize = 12.sp,
+                    fontSize = 11.sp,
                     fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp),
                 )
             }
         }
@@ -1059,65 +1193,59 @@ private fun ClimateWidget(
     val heatLabels = listOf("Off", "Low", "Med", "High")
 
     Column(
-        modifier = Modifier.fillMaxSize(),
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.SpaceBetween,
     ) {
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            ZoneTempCard("Driver Zone", v.driverTempF, onAdjustDriverTemp, Modifier.weight(1f))
-            ZoneTempCard("Passenger Zone", v.passengerTempF, onAdjustPassengerTemp, Modifier.weight(1f))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            ZoneTempCard("Driver", v.driverTempF, onAdjustDriverTemp, Modifier.weight(1f))
+            ZoneTempCard("Passenger", v.passengerTempF, onAdjustPassengerTemp, Modifier.weight(1f))
         }
 
-        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Text("Cabin Fan Speed", color = palette.muted, fontSize = 12.sp)
-                Text("Level ${v.fanLevel} / 5", color = palette.text, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Text("Cabin Fan", color = palette.muted, fontSize = 11.sp)
+                Text("Level ${v.fanLevel}/5", color = palette.text, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                 (1..5).forEach { lvl ->
                     val active = lvl <= v.fanLevel
                     Surface(
                         color = if (active) platformStyle.accent else palette.surfaceAlt,
-                        shape = RoundedCornerShape(8.dp),
+                        shape = RoundedCornerShape(7.dp),
                         modifier = Modifier
                             .weight(1f)
-                            .height(34.dp)
+                            .height(28.dp)
                             .clickable { onSetFanLevel(lvl) },
                     ) {
                         Box(contentAlignment = Alignment.Center) {
-                            Text(
-                                text = "$lvl",
-                                color = if (active) Color.White else palette.muted,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.SemiBold,
-                            )
+                            Text("$lvl", color = if (active) Color.White else palette.muted, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                         }
                     }
                 }
             }
         }
 
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             Surface(
                 color = if (v.driverSeatHeat > 0) Color(0xFFEA580C) else palette.surfaceAlt,
-                shape = RoundedCornerShape(12.dp),
+                shape = RoundedCornerShape(10.dp),
                 modifier = Modifier
                     .weight(1f)
                     .clickable(onClick = onCycleSeatHeat),
             ) {
                 Text(
-                    text = "Seat Heat: ${heatLabels[v.driverSeatHeat.coerceIn(0, 3)]}",
+                    text = "Seat: ${heatLabels[v.driverSeatHeat.coerceIn(0, 3)]}",
                     color = if (v.driverSeatHeat > 0) Color.White else palette.text,
                     fontSize = 12.sp,
                     fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 9.dp),
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 7.dp),
                 )
             }
             Surface(
                 color = if (v.defrostOn) Color(0xFF0284C7) else palette.surfaceAlt,
-                shape = RoundedCornerShape(12.dp),
+                shape = RoundedCornerShape(10.dp),
                 modifier = Modifier
                     .weight(1f)
                     .clickable(onClick = onToggleDefrost),
@@ -1127,7 +1255,7 @@ private fun ClimateWidget(
                     color = if (v.defrostOn) Color.White else palette.text,
                     fontSize = 12.sp,
                     fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 9.dp),
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 7.dp),
                 )
             }
         }
@@ -1142,19 +1270,15 @@ private fun ZoneTempCard(
     modifier: Modifier = Modifier,
 ) {
     val palette = LocalAutomotivePalette.current
-    Surface(
-        color = palette.surfaceAlt,
-        shape = RoundedCornerShape(14.dp),
-        modifier = modifier,
-    ) {
+    Surface(color = palette.surfaceAlt, shape = RoundedCornerShape(12.dp), modifier = modifier) {
         Column(
-            modifier = Modifier.padding(10.dp),
+            modifier = Modifier.padding(7.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-            Text(label, color = palette.muted, fontSize = 12.sp)
-            Text("${tempF}°F", color = palette.text, fontSize = 22.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace)
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text(label, color = palette.muted, fontSize = 11.sp)
+            Text("${tempF}°F", color = palette.text, fontSize = 18.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 SmallStepButton("−") { onAdjust(-1) }
                 SmallStepButton("+") { onAdjust(1) }
             }
@@ -1167,14 +1291,14 @@ private fun SmallStepButton(symbol: String, onClick: () -> Unit) {
     val palette = LocalAutomotivePalette.current
     Surface(
         color = palette.surface,
-        shape = RoundedCornerShape(8.dp),
+        shape = RoundedCornerShape(7.dp),
         border = BorderStroke(1.dp, palette.border),
         modifier = Modifier
-            .size(34.dp)
+            .size(28.dp)
             .clickable(onClick = onClick),
     ) {
         Box(contentAlignment = Alignment.Center) {
-            Text(symbol, color = palette.text, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+            Text(symbol, color = palette.text, fontSize = 14.sp, fontWeight = FontWeight.Bold)
         }
     }
 }
@@ -1190,7 +1314,9 @@ private fun WeatherRoadWidget(
     val w = state.weather
 
     Column(
-        modifier = Modifier.fillMaxSize(),
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.SpaceBetween,
     ) {
         Row(
@@ -1199,43 +1325,35 @@ private fun WeatherRoadWidget(
             verticalAlignment = Alignment.Top,
         ) {
             Column(modifier = Modifier.weight(1f)) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(
                         text = w.locationName,
                         color = palette.muted,
                         fontSize = 12.sp,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
                     )
-                    LiveStatusPill(isLive = w.isLive, liveLabel = "LIVE · ${w.updatedAtLabel}", sampleLabel = "SAMPLE")
+                    LiveStatusPill(isLive = w.isLive, liveLabel = "LIVE", sampleLabel = "SAMPLE")
                 }
-                Text("${w.temperatureF}°F", color = palette.text, fontSize = 30.sp, fontWeight = FontWeight.Bold)
+                Text("${w.temperatureF}°F", color = palette.text, fontSize = 24.sp, fontWeight = FontWeight.Bold)
                 Text(w.conditionLabel, color = palette.muted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
 
             if (!uiState.hasLocationPermission) {
                 Surface(
                     color = Color(0xFF0A84FF),
-                    shape = RoundedCornerShape(10.dp),
+                    shape = RoundedCornerShape(9.dp),
                     modifier = Modifier.clickable(onClick = onRequestLocationPermission),
                 ) {
-                    Text(
-                        text = "Enable GPS",
-                        color = Color.White,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
-                    )
+                    Text("GPS", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp))
                 }
             } else {
                 Surface(
                     color = Color(0x2838BDF8),
-                    shape = RoundedCornerShape(14.dp),
+                    shape = RoundedCornerShape(12.dp),
                     modifier = Modifier
-                        .size(46.dp)
+                        .size(40.dp)
                         .clickable(onClick = onRefreshWeather),
                 ) {
                     Box(contentAlignment = Alignment.Center) {
@@ -1243,20 +1361,20 @@ private fun WeatherRoadWidget(
                             imageVector = if (uiState.weatherRefreshing) Icons.Rounded.Refresh else Icons.Rounded.Cloud,
                             contentDescription = "Refresh live weather",
                             tint = Color(0xFF38BDF8),
-                            modifier = Modifier.size(24.dp),
+                            modifier = Modifier.size(22.dp),
                         )
                     }
                 }
             }
         }
 
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             MetricTile("Wind", "${w.windMph} mph ${w.windDirection}", Modifier.weight(1f))
-            MetricTile("Visibility", "${w.visibilityMiles} mi", Modifier.weight(1f))
-            MetricTile("Feels Like", "${w.feelsLikeF}°F", Modifier.weight(1f))
+            MetricTile("Vis", "${w.visibilityMiles} mi", Modifier.weight(1f))
+            MetricTile("Feels", "${w.feelsLikeF}°F", Modifier.weight(1f))
         }
 
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             w.hourlySlots.take(3).forEach { slot ->
                 MetricTile(slot.timeLabel, "${slot.tempF}°F", Modifier.weight(1f))
             }
@@ -1284,11 +1402,7 @@ private fun CalendarAgendaWidget(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            LiveStatusPill(
-                isLive = state.calendarIsLive,
-                liveLabel = "LIVE CALENDAR",
-                sampleLabel = "SAMPLE AGENDA",
-            )
+            LiveStatusPill(isLive = state.calendarIsLive, liveLabel = "LIVE CALENDAR", sampleLabel = "SAMPLE AGENDA")
             if (!uiState.hasCalendarPermission) {
                 Text(
                     text = "Grant Calendar",
@@ -1308,22 +1422,12 @@ private fun CalendarAgendaWidget(
             }
         }
 
-        Spacer(Modifier.height(6.dp))
+        Spacer(Modifier.height(4.dp))
 
         if (state.calendarIsLive && state.calendarEvents.isEmpty()) {
-            Surface(
-                color = palette.surfaceAlt,
-                shape = RoundedCornerShape(14.dp),
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth(),
-            ) {
-                Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(16.dp)) {
-                    Text(
-                        text = "No upcoming calendar events in the next 48 hours.",
-                        color = palette.muted,
-                        fontSize = 12.sp,
-                    )
+            Surface(color = palette.surfaceAlt, shape = RoundedCornerShape(12.dp), modifier = Modifier.weight(1f).fillMaxWidth()) {
+                Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(12.dp)) {
+                    Text("No upcoming events in the next 48 hours.", color = palette.muted, fontSize = 12.sp)
                 }
             }
         } else {
@@ -1331,55 +1435,32 @@ private fun CalendarAgendaWidget(
                 modifier = Modifier
                     .weight(1f)
                     .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 state.calendarEvents.take(4).forEach { ev ->
-                    Surface(
-                        color = palette.surfaceAlt,
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
+                    Surface(color = palette.surfaceAlt, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth()) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
-                                Text(ev.title, color = palette.text, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                Text(
-                                    text = "${ev.timeLabel} · ${ev.location}",
-                                    color = palette.muted,
-                                    fontSize = 12.sp,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
+                                Text(ev.title, color = palette.text, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text("${ev.timeLabel} · ${ev.location}", color = palette.muted, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
-                            Spacer(Modifier.width(8.dp))
+                            Spacer(Modifier.width(6.dp))
                             Surface(
                                 color = platformStyle.secondary,
-                                shape = RoundedCornerShape(10.dp),
+                                shape = RoundedCornerShape(8.dp),
                                 modifier = Modifier.clickable { onRouteAgendaItem(ev) },
                             ) {
-                                Text(
-                                    text = "Go",
-                                    color = Color.White,
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                                )
+                                Text("Go", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp))
                             }
                         }
                     }
                 }
             }
         }
-
-        Spacer(Modifier.height(4.dp))
-        Text(
-            text = "Tap \"Go\" to plot a driving route into the live map.",
-            color = palette.muted,
-            fontSize = 12.sp,
-        )
     }
 }
 
@@ -1397,9 +1478,9 @@ private fun LiveStatusPill(
         Text(
             text = text,
             color = fg,
-            fontSize = 12.sp,
+            fontSize = 11.sp,
             fontWeight = FontWeight.SemiBold,
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
         )
     }
 }
@@ -1407,13 +1488,9 @@ private fun LiveStatusPill(
 @Composable
 private fun MetricTile(label: String, value: String, modifier: Modifier = Modifier) {
     val palette = LocalAutomotivePalette.current
-    Surface(
-        color = palette.surfaceAlt,
-        shape = RoundedCornerShape(12.dp),
-        modifier = modifier,
-    ) {
-        Column(modifier = Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(label, color = palette.muted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    Surface(color = palette.surfaceAlt, shape = RoundedCornerShape(10.dp), modifier = modifier) {
+        Column(modifier = Modifier.padding(6.dp), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+            Text(label, color = palette.muted, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(value, color = palette.text, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }

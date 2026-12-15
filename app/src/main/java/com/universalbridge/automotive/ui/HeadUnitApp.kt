@@ -47,7 +47,9 @@ import com.universalbridge.automotive.ui.components.BottomVehicleBar
 import com.universalbridge.automotive.ui.components.BridgeDevDrawer
 import com.universalbridge.automotive.ui.components.DualStackPanel
 import com.universalbridge.automotive.ui.components.LeftSideRail
+import com.universalbridge.automotive.ui.components.RoutePlannerOverlay
 import com.universalbridge.automotive.ui.components.SettingsScreen
+import com.universalbridge.automotive.ui.components.TurnListOverlay
 import com.universalbridge.automotive.ui.components.VoiceAssistantOverlay
 import com.universalbridge.automotive.ui.theme.LocalAutomotivePalette
 import com.universalbridge.automotive.ui.theme.UniversalBridgeTheme
@@ -65,7 +67,6 @@ fun HeadUnitApp(viewModel: HeadUnitViewModel = viewModel()) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val liveAlbumArt by viewModel.liveAlbumArt.collectAsStateWithLifecycle()
 
-    // Re-check permissions & Notification Access whenever user returns from Android Settings
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
@@ -137,7 +138,10 @@ fun HeadUnitApp(viewModel: HeadUnitViewModel = viewModel()) {
         WidgetActionCallbacks(
             onSelectRoute = { id, focus -> viewModel.selectRoute(id, focus) },
             onRouteAgendaItem = { item -> viewModel.routeToAgendaItem(item) },
-            onClearLiveRoute = { viewModel.clearLiveRoute() },
+            onOpenRoutePlanner = { viewModel.openRoutePlanner() },
+            onToggleTurnList = { viewModel.toggleTurnList() },
+            onToggleVoiceGuidance = { viewModel.toggleVoiceGuidance() },
+            onClearLiveRoute = { viewModel.clearTurnByTurnNavigation() },
             onOpenExternalNavigation = openExternalNavigation,
             onTogglePlay = { viewModel.togglePlayback() },
             onPrevTrack = { viewModel.previousTrack() },
@@ -248,7 +252,7 @@ fun HeadUnitApp(viewModel: HeadUnitViewModel = viewModel()) {
                                 if (sessionState.isMotionLocked) {
                                     BannerStrip(
                                         accent = Color(0xFF38BDF8),
-                                        text = "Driving (${sessionState.navigation.speedMph} mph): Stack editing & app drawer locked per NHTSA guidelines.",
+                                        text = "Driving (${sessionState.navigation.speedMph} mph): Stack editing locked per NHTSA guidelines.",
                                         actionLabel = "Shift to P",
                                         onAction = { viewModel.toggleMotionState() },
                                     )
@@ -258,8 +262,8 @@ fun HeadUnitApp(viewModel: HeadUnitViewModel = viewModel()) {
                                     modifier = Modifier
                                         .weight(1f)
                                         .fillMaxWidth()
-                                        .padding(12.dp),
-                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                        .padding(horizontal = 8.dp, vertical = 6.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 ) {
                                     listOf(PanelId.LEFT, PanelId.RIGHT).forEach { panelId ->
                                         DualStackPanel(
@@ -310,8 +314,33 @@ fun HeadUnitApp(viewModel: HeadUnitViewModel = viewModel()) {
                     onClose = { viewModel.closeVoiceOverlay() },
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
-                        .padding(start = 92.dp, end = 24.dp, bottom = 68.dp)
+                        .padding(start = 76.dp, end = 16.dp, bottom = 54.dp)
                         .fillMaxWidth(),
+                )
+            }
+
+            if (uiState.routePlannerVisible) {
+                RoutePlannerOverlay(
+                    navState = sessionState.navigation,
+                    uiState = uiState,
+                    platformStyle = platformStyle,
+                    onQueryChange = { viewModel.updateSearchQuery(it) },
+                    onSearch = { viewModel.searchDestinations(it) },
+                    onAddStop = { result, goNow -> viewModel.addDestinationStop(result, goNow) },
+                    onRemoveStop = { viewModel.removeDestinationStop(it) },
+                    onReorderStop = { id, delta -> viewModel.reorderDestinationStop(id, delta) },
+                    onStartRoute = { viewModel.startPlannedRoute() },
+                    onClearRoute = { viewModel.clearTurnByTurnNavigation() },
+                    onClose = { viewModel.closeRoutePlanner() },
+                )
+            }
+
+            val activeTbt = sessionState.navigation.activeTurnByTurn
+            if (uiState.turnListVisible && activeTbt != null) {
+                TurnListOverlay(
+                    route = activeTbt,
+                    platformStyle = platformStyle,
+                    onClose = { viewModel.closeTurnList() },
                 )
             }
 
@@ -342,13 +371,13 @@ private fun BannerStrip(
     Surface(
         color = accent.copy(alpha = 0.14f),
         border = BorderStroke(1.dp, accent.copy(alpha = 0.38f)),
-        shape = RoundedCornerShape(12.dp),
+        shape = RoundedCornerShape(10.dp),
         modifier = Modifier
             .fillMaxWidth()
-            .padding(start = 12.dp, end = 12.dp, top = 10.dp),
+            .padding(start = 8.dp, end = 8.dp, top = 6.dp),
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -363,7 +392,7 @@ private fun BannerStrip(
                     color = palette.text,
                     fontSize = 12.sp,
                     fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp),
                 )
             }
         }
@@ -379,16 +408,16 @@ private fun StandbyWorkspace(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .padding(24.dp),
+            .padding(20.dp),
         verticalArrangement = Arrangement.Center,
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Text("Universal Bridge Standby", color = palette.text, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+        Text("Universal Bridge Standby", color = palette.text, fontSize = 20.sp, fontWeight = FontWeight.Bold)
         Text(
             text = "Attach a phone over USB or connect a simulated device to activate dual-panel widget stacks.",
             color = palette.muted,
-            fontSize = 13.sp,
-            modifier = Modifier.padding(top = 6.dp, bottom = 18.dp),
+            fontSize = 12.sp,
+            modifier = Modifier.padding(top = 6.dp, bottom = 14.dp),
         )
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Button(onClick = onConnectPixel) { Text("Connect Pixel 9 Pro (Android)") }

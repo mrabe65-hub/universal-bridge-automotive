@@ -3,15 +3,15 @@ package com.universalbridge.automotive.ui.components
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -86,7 +86,6 @@ fun LeftSideRail(
     val palette = LocalAutomotivePalette.current
     val isIos = platformStyle.platform == PlatformType.IOS
     val isLocked = sessionState.isMotionLocked
-    val device = bridgeState.activeDetection?.device
 
     var clockText by remember { mutableStateOf(formatNowClock()) }
     LaunchedEffect(Unit) {
@@ -97,120 +96,142 @@ fun LeftSideRail(
     }
 
     Row(modifier = Modifier.fillMaxHeight()) {
-        Column(
+        BoxWithConstraints(
             modifier = Modifier
-                .width(76.dp)
                 .fillMaxHeight()
-                .background(palette.dock)
-                .padding(vertical = 12.dp, horizontal = 8.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.SpaceBetween,
+                .background(palette.dock),
         ) {
-            // Top Live Status Cluster (Real Device Clock, Network, Battery)
+            // Compact sizing on landscape phones (< 430dp height) so ALL 6 buttons fit cleanly without clipping
+            val compact = maxHeight < 430.dp
+            val railWidth = if (compact) 64.dp else 76.dp
+            val primaryBtnSize = if (compact) 34 else 44
+            val quickBtnSize = if (compact) 32 else 40
+            val iconSize = if (compact) 17 else 20
+            val gap = if (compact) 5.dp else 10.dp
+
             Column(
+                modifier = Modifier
+                    .width(railWidth)
+                    .fillMaxHeight()
+                    .verticalScroll(rememberScrollState())
+                    .padding(vertical = if (compact) 6.dp else 12.dp, horizontal = 6.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(3.dp),
+                verticalArrangement = Arrangement.SpaceBetween,
             ) {
-                Text(
-                    text = clockText,
-                    color = palette.text,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Bold,
-                )
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                // Top Live Status Cluster (Real Clock, Network, Battery)
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(if (compact) 1.dp else 3.dp),
                 ) {
-                    Icon(
-                        Icons.Rounded.SignalCellularAlt,
-                        contentDescription = null,
-                        tint = if (uiState.deviceTelemetry.signalBars > 0) palette.muted else Color(0xFFF59E0B),
-                        modifier = Modifier.size(13.dp),
-                    )
                     Text(
-                        text = uiState.deviceTelemetry.networkLabel,
-                        color = palette.muted,
+                        text = clockText,
+                        color = palette.text,
                         fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        Icon(
+                            Icons.Rounded.SignalCellularAlt,
+                            contentDescription = null,
+                            tint = if (uiState.deviceTelemetry.signalBars > 0) palette.muted else Color(0xFFF59E0B),
+                            modifier = Modifier.size(12.dp),
+                        )
+                        Text(
+                            text = uiState.deviceTelemetry.networkLabel,
+                            color = palette.muted,
+                            fontSize = 11.sp,
+                            maxLines = 1,
+                        )
+                    }
+                    Text(
+                        text = "${uiState.deviceTelemetry.batteryPercent}%",
+                        color = palette.muted,
+                        fontSize = 11.sp,
+                        fontFamily = FontFamily.Monospace,
                     )
                 }
-                Text(
-                    text = "${uiState.deviceTelemetry.batteryPercent}%",
-                    color = palette.muted,
-                    fontSize = 12.sp,
-                    fontFamily = FontFamily.Monospace,
-                )
-            }
 
-            // Center App Access & Quick Focus Shortcuts
-            Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                RailButton(
-                    icon = Icons.Rounded.Apps,
-                    contentDescription = "Apps Drawer",
-                    bg = when {
-                        isLocked -> palette.surfaceAlt.copy(alpha = 0.45f)
-                        uiState.mode == WorkspaceMode.APPS -> platformStyle.accent
-                        else -> palette.surfaceAlt
-                    },
-                    tint = if (!isLocked && uiState.mode == WorkspaceMode.APPS) Color.White else palette.text,
-                    cornerDp = platformStyle.iconCornerDp,
-                    sizeDp = 44,
-                    onClick = onToggleApps,
-                )
-                RailButton(
-                    icon = Icons.Rounded.Navigation,
-                    contentDescription = "Focus Maps",
-                    bg = if (isIos) Color(0xFF30D158) else Color(0xFF1E8E3E),
-                    tint = Color.White,
-                    cornerDp = platformStyle.iconCornerDp,
-                    sizeDp = 40,
-                    onClick = onFocusNav,
-                )
-                RailButton(
-                    icon = Icons.Rounded.MusicNote,
-                    contentDescription = "Focus Media",
-                    bg = if (isIos) Color(0xFFFF375F) else Color(0xFFD93025),
-                    tint = Color.White,
-                    cornerDp = platformStyle.iconCornerDp,
-                    sizeDp = 40,
-                    onClick = onFocusMedia,
-                )
-                RailButton(
-                    icon = Icons.Rounded.Mic,
-                    contentDescription = "Voice Assistant",
-                    bg = if (isIos) Color(0xFF0A84FF) else Color(0xFF1A73E8),
-                    tint = Color.White,
-                    cornerDp = platformStyle.iconCornerDp,
-                    sizeDp = 40,
-                    onClick = onOpenVoice,
-                )
-            }
+                // Center App Access & Quick Focus Shortcuts
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(gap),
+                    modifier = Modifier.padding(vertical = if (compact) 4.dp else 8.dp),
+                ) {
+                    RailButton(
+                        icon = Icons.Rounded.Apps,
+                        contentDescription = "Apps Drawer",
+                        bg = when {
+                            isLocked -> palette.surfaceAlt.copy(alpha = 0.45f)
+                            uiState.mode == WorkspaceMode.APPS -> platformStyle.accent
+                            else -> palette.surfaceAlt
+                        },
+                        tint = if (!isLocked && uiState.mode == WorkspaceMode.APPS) Color.White else palette.text,
+                        cornerDp = platformStyle.iconCornerDp,
+                        sizeDp = primaryBtnSize,
+                        iconSizeDp = iconSize,
+                        onClick = onToggleApps,
+                    )
+                    RailButton(
+                        icon = Icons.Rounded.Navigation,
+                        contentDescription = "Focus Maps",
+                        bg = if (isIos) Color(0xFF30D158) else Color(0xFF1E8E3E),
+                        tint = Color.White,
+                        cornerDp = platformStyle.iconCornerDp,
+                        sizeDp = quickBtnSize,
+                        iconSizeDp = iconSize,
+                        onClick = onFocusNav,
+                    )
+                    RailButton(
+                        icon = Icons.Rounded.MusicNote,
+                        contentDescription = "Focus Media",
+                        bg = if (isIos) Color(0xFFFF375F) else Color(0xFFD93025),
+                        tint = Color.White,
+                        cornerDp = platformStyle.iconCornerDp,
+                        sizeDp = quickBtnSize,
+                        iconSizeDp = iconSize,
+                        onClick = onFocusMedia,
+                    )
+                    RailButton(
+                        icon = Icons.Rounded.Mic,
+                        contentDescription = "Voice Assistant",
+                        bg = if (isIos) Color(0xFF0A84FF) else Color(0xFF1A73E8),
+                        tint = Color.White,
+                        cornerDp = platformStyle.iconCornerDp,
+                        sizeDp = quickBtnSize,
+                        iconSizeDp = iconSize,
+                        onClick = onOpenVoice,
+                    )
+                }
 
-            // Bottom Bridge Dev Inspector & Settings
-            Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                RailButton(
-                    icon = Icons.Rounded.DeveloperBoard,
-                    contentDescription = "Bridge Dev Drawer",
-                    bg = if (uiState.devDrawerVisible) platformStyle.accent else palette.surfaceAlt,
-                    tint = if (uiState.devDrawerVisible) Color.White else palette.text,
-                    cornerDp = platformStyle.iconCornerDp,
-                    sizeDp = 40,
-                    onClick = onToggleDevDrawer,
-                )
-                RailButton(
-                    icon = Icons.Rounded.Settings,
-                    contentDescription = "Settings",
-                    bg = if (uiState.mode == WorkspaceMode.SETTINGS) platformStyle.secondary else palette.surfaceAlt,
-                    tint = if (uiState.mode == WorkspaceMode.SETTINGS) Color.White else palette.text,
-                    cornerDp = platformStyle.iconCornerDp,
-                    sizeDp = 44,
-                    onClick = onToggleSettings,
-                )
+                // Bottom Bridge Dev Inspector & Settings (always visible!)
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(gap),
+                ) {
+                    RailButton(
+                        icon = Icons.Rounded.DeveloperBoard,
+                        contentDescription = "Bridge Dev Drawer",
+                        bg = if (uiState.devDrawerVisible) platformStyle.accent else palette.surfaceAlt,
+                        tint = if (uiState.devDrawerVisible) Color.White else palette.text,
+                        cornerDp = platformStyle.iconCornerDp,
+                        sizeDp = quickBtnSize,
+                        iconSizeDp = iconSize,
+                        onClick = onToggleDevDrawer,
+                    )
+                    RailButton(
+                        icon = Icons.Rounded.Settings,
+                        contentDescription = "Settings",
+                        bg = if (uiState.mode == WorkspaceMode.SETTINGS) platformStyle.secondary else palette.surfaceAlt,
+                        tint = if (uiState.mode == WorkspaceMode.SETTINGS) Color.White else palette.text,
+                        cornerDp = platformStyle.iconCornerDp,
+                        sizeDp = primaryBtnSize,
+                        iconSizeDp = iconSize,
+                        onClick = onToggleSettings,
+                    )
+                }
             }
         }
         VerticalDivider(color = palette.border)
@@ -225,6 +246,7 @@ private fun RailButton(
     tint: Color,
     cornerDp: Int,
     sizeDp: Int,
+    iconSizeDp: Int,
     onClick: () -> Unit,
 ) {
     Surface(
@@ -235,7 +257,7 @@ private fun RailButton(
             .clickable(onClick = onClick),
     ) {
         Box(contentAlignment = Alignment.Center) {
-            Icon(icon, contentDescription = contentDescription, tint = tint, modifier = Modifier.size(20.dp))
+            Icon(icon, contentDescription = contentDescription, tint = tint, modifier = Modifier.size(iconSizeDp.dp))
         }
     }
 }
@@ -261,48 +283,55 @@ fun BottomVehicleBar(
             modifier = Modifier
                 .fillMaxWidth()
                 .background(palette.dock)
-                .padding(horizontal = 14.dp, vertical = 8.dp),
+                .padding(horizontal = 10.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            // Driver Temp
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            // Driver Temp (pinned left)
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                 Text("Driver", color = palette.muted, fontSize = 12.sp)
                 BarStepButton("−") { onAdjustDriverTemp(-1) }
                 Text(
                     text = "${v.driverTempF}°F",
                     color = palette.text,
-                    fontSize = 13.sp,
+                    fontSize = 12.sp,
                     fontWeight = FontWeight.SemiBold,
                     fontFamily = FontFamily.Monospace,
                 )
                 BarStepButton("+") { onAdjustDriverTemp(1) }
             }
 
-            // Center Controls: Motion State + Fan + EV Range + Theme + Active Module
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            // Center Controls in horizontalScroll so chips NEVER collide with Pass on phone screens
+            Row(
+                modifier = Modifier
+                    .weight(1f)
+                    .horizontalScroll(rememberScrollState()),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
                 Surface(
                     color = palette.surfaceAlt,
-                    shape = RoundedCornerShape(10.dp),
+                    shape = RoundedCornerShape(9.dp),
                     border = BorderStroke(1.dp, palette.border),
                     modifier = Modifier.clickable(onClick = onToggleMotion),
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
                         Box(
                             modifier = Modifier
-                                .size(8.dp)
+                                .size(7.dp)
                                 .clip(CircleShape)
                                 .background(if (isMoving) Color(0xFFF59E0B) else Color(0xFF34D399)),
                         )
                         Text(
-                            text = if (isMoving) "D · Driving (${state.navigation.speedMph} mph)" else "P · Parked (0 mph)",
+                            text = if (isMoving) "D · ${state.navigation.speedMph} mph" else "P · Parked",
                             color = palette.text,
                             fontSize = 12.sp,
                             fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
                         )
                     }
                 }
@@ -311,15 +340,15 @@ fun BottomVehicleBar(
 
                 Surface(
                     color = palette.surfaceAlt,
-                    shape = RoundedCornerShape(10.dp),
+                    shape = RoundedCornerShape(9.dp),
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
-                        Icon(Icons.Rounded.Bolt, contentDescription = null, tint = Color(0xFF34D399), modifier = Modifier.size(14.dp))
-                        Text("${v.rangeMiles} mi · ${v.chargePercent}%", color = palette.text, fontSize = 12.sp)
+                        Icon(Icons.Rounded.Bolt, contentDescription = null, tint = Color(0xFF34D399), modifier = Modifier.size(13.dp))
+                        Text("${v.rangeMiles} mi · ${v.chargePercent}%", color = palette.text, fontSize = 12.sp, maxLines = 1)
                     }
                 }
 
@@ -335,14 +364,14 @@ fun BottomVehicleBar(
                 )
             }
 
-            // Passenger Temp
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            // Passenger Temp (pinned right, cleanly separated)
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                 Text("Pass", color = palette.muted, fontSize = 12.sp)
                 BarStepButton("−") { onAdjustPassengerTemp(-1) }
                 Text(
                     text = "${v.passengerTempF}°F",
                     color = palette.text,
-                    fontSize = 13.sp,
+                    fontSize = 12.sp,
                     fontWeight = FontWeight.SemiBold,
                     fontFamily = FontFamily.Monospace,
                 )
@@ -359,11 +388,11 @@ private fun BarStepButton(label: String, onClick: () -> Unit) {
         color = palette.surfaceAlt,
         shape = RoundedCornerShape(8.dp),
         modifier = Modifier
-            .size(34.dp)
+            .size(30.dp)
             .clickable(onClick = onClick),
     ) {
         Box(contentAlignment = Alignment.Center) {
-            Text(label, color = palette.text, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+            Text(label, color = palette.text, fontSize = 15.sp, fontWeight = FontWeight.Bold)
         }
     }
 }
@@ -373,15 +402,16 @@ private fun BarChip(label: String, monospace: Boolean = false, onClick: () -> Un
     val palette = LocalAutomotivePalette.current
     Surface(
         color = palette.surfaceAlt,
-        shape = RoundedCornerShape(10.dp),
+        shape = RoundedCornerShape(9.dp),
         modifier = Modifier.clickable(onClick = onClick),
     ) {
         Text(
             text = label,
             color = palette.text,
             fontSize = 12.sp,
+            maxLines = 1,
             fontFamily = if (monospace) FontFamily.Monospace else FontFamily.Default,
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+            modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp),
         )
     }
 }
@@ -399,8 +429,8 @@ fun AppsDrawerScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+            .padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -415,7 +445,7 @@ fun AppsDrawerScreen(
                         PlatformType.UNKNOWN -> "Universal Vehicle Apps"
                     },
                     color = palette.text,
-                    fontSize = 16.sp,
+                    fontSize = 15.sp,
                     fontWeight = FontWeight.SemiBold,
                 )
                 Text(
@@ -428,9 +458,9 @@ fun AppsDrawerScreen(
         }
 
         LazyVerticalGrid(
-            columns = GridCells.Adaptive(minSize = 230.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            columns = GridCells.Adaptive(minSize = 210.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
             modifier = Modifier.weight(1f),
         ) {
             items(WidgetId.entries) { wid ->
@@ -441,25 +471,25 @@ fun AppsDrawerScreen(
 
                 Surface(
                     color = palette.surface,
-                    shape = RoundedCornerShape(16.dp),
+                    shape = RoundedCornerShape(14.dp),
                     border = BorderStroke(1.dp, palette.border),
                 ) {
                     Column(
-                        modifier = Modifier.padding(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.padding(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             Box(
                                 modifier = Modifier
-                                    .size(38.dp)
+                                    .size(34.dp)
                                     .clip(RoundedCornerShape(platformStyle.iconCornerDp.dp))
                                     .background(widgetBadgeColor(wid, isIos)),
                                 contentAlignment = Alignment.Center,
                             ) {
-                                Icon(widgetIcon(wid), contentDescription = null, tint = Color.White, modifier = Modifier.size(20.dp))
+                                Icon(widgetIcon(wid), contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
                             }
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(wid.title, color = palette.text, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
@@ -467,10 +497,10 @@ fun AppsDrawerScreen(
                             }
                         }
 
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             Surface(
                                 color = palette.surfaceAlt.copy(alpha = if (soleRight) 0.4f else 1f),
-                                shape = RoundedCornerShape(10.dp),
+                                shape = RoundedCornerShape(9.dp),
                                 modifier = Modifier
                                     .weight(1f)
                                     .clickable(enabled = !soleRight) { onAddWidget(PanelId.LEFT, wid) },
@@ -480,12 +510,12 @@ fun AppsDrawerScreen(
                                     color = palette.text,
                                     fontSize = 12.sp,
                                     fontWeight = FontWeight.Medium,
-                                    modifier = Modifier.padding(vertical = 8.dp, horizontal = 8.dp),
+                                    modifier = Modifier.padding(vertical = 7.dp, horizontal = 8.dp),
                                 )
                             }
                             Surface(
                                 color = palette.surfaceAlt.copy(alpha = if (soleLeft) 0.4f else 1f),
-                                shape = RoundedCornerShape(10.dp),
+                                shape = RoundedCornerShape(9.dp),
                                 modifier = Modifier
                                     .weight(1f)
                                     .clickable(enabled = !soleLeft) { onAddWidget(PanelId.RIGHT, wid) },
@@ -495,7 +525,7 @@ fun AppsDrawerScreen(
                                     color = palette.text,
                                     fontSize = 12.sp,
                                     fontWeight = FontWeight.Medium,
-                                    modifier = Modifier.padding(vertical = 8.dp, horizontal = 8.dp),
+                                    modifier = Modifier.padding(vertical = 7.dp, horizontal = 8.dp),
                                 )
                             }
                         }
@@ -532,8 +562,8 @@ fun SettingsScreen(
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
+            .padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -541,7 +571,7 @@ fun SettingsScreen(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Column {
-                Text("Universal Bridge Settings", color = palette.text, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+                Text("Universal Bridge Settings", color = palette.text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
                 Text("Live data permissions, display theme, swipe behavior & NHTSA motion safety.", color = palette.muted, fontSize = 12.sp)
             }
             BarChip("Back to Dual Panels", onClick = onClose)
@@ -550,14 +580,14 @@ fun SettingsScreen(
         // Live Data Permissions Card
         Surface(
             color = palette.surface,
-            shape = RoundedCornerShape(16.dp),
+            shape = RoundedCornerShape(14.dp),
             border = BorderStroke(1.dp, palette.border),
             modifier = Modifier.fillMaxWidth(),
         ) {
-            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("LIVE REAL-DATA PERMISSIONS", color = palette.muted, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         SettingRow(
                             label = "GPS Location & Weather",
                             value = if (uiState.hasLocationPermission) "Live ON" else "Grant GPS",
@@ -573,7 +603,7 @@ fun SettingsScreen(
                             onClick = onRequestCalendarPermission,
                         )
                     }
-                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         SettingRow(
                             label = "Now Playing & Messages",
                             value = if (uiState.hasNotificationAccess) "Live ON" else "Enable Access",
@@ -596,11 +626,11 @@ fun SettingsScreen(
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Surface(
                 color = palette.surface,
-                shape = RoundedCornerShape(16.dp),
+                shape = RoundedCornerShape(14.dp),
                 border = BorderStroke(1.dp, palette.border),
                 modifier = Modifier.weight(1f),
             ) {
-                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("DISPLAY & SWIPE CONTROLS", color = palette.muted, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                     SettingRow(
                         label = "Head-Unit Theme",
@@ -617,14 +647,14 @@ fun SettingsScreen(
                         onClick = onToggleWrap,
                     )
                     SettingRow(
-                        label = "Show Swipe Footer Hints",
+                        label = "Show Swipe Hints",
                         value = if (uiState.showSwipeHints) "Visible" else "Hidden",
                         active = uiState.showSwipeHints,
                         accent = platformStyle.secondary,
                         onClick = onToggleSwipeHints,
                     )
                     SettingRow(
-                        label = "Auto GPS Speed Lockout",
+                        label = "Auto GPS Lockout",
                         value = if (uiState.autoGpsSpeedLockout) "GPS Auto" else "Manual P/D",
                         active = uiState.autoGpsSpeedLockout,
                         accent = platformStyle.accent,
@@ -635,11 +665,11 @@ fun SettingsScreen(
 
             Surface(
                 color = palette.surface,
-                shape = RoundedCornerShape(16.dp),
+                shape = RoundedCornerShape(14.dp),
                 border = BorderStroke(1.dp, palette.border),
                 modifier = Modifier.weight(1f),
             ) {
-                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("BRIDGE, SAFETY & STACKS", color = palette.muted, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                     Text(
                         text = "Active Module: ${bridgeState.activeModuleId ?: "Standby"}",
@@ -657,7 +687,7 @@ fun SettingsScreen(
                         color = palette.muted,
                         fontSize = 12.sp,
                     )
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         BarChip(if (isLocked) "Shift to Park" else "Shift to Drive", onClick = onToggleMotion)
                         BarChip("Android", onClick = { onQuickConnect(SampleDevices.pixel9Pro) })
                         BarChip("iOS", onClick = { onQuickConnect(SampleDevices.iphone16Pro) })
@@ -672,7 +702,7 @@ fun SettingsScreen(
                             color = Color.White,
                             fontSize = 12.sp,
                             fontWeight = FontWeight.SemiBold,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
                         )
                     }
                 }
@@ -695,10 +725,10 @@ private fun SettingRow(
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(label, color = palette.text, fontSize = 13.sp)
+        Text(label, color = palette.text, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
         Surface(
             color = if (active) accent else palette.surfaceAlt,
-            shape = RoundedCornerShape(10.dp),
+            shape = RoundedCornerShape(8.dp),
             modifier = Modifier.clickable(onClick = onClick),
         ) {
             Text(
@@ -706,7 +736,7 @@ private fun SettingRow(
                 color = if (active) Color.White else palette.text,
                 fontSize = 12.sp,
                 fontWeight = FontWeight.SemiBold,
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
             )
         }
     }
@@ -730,36 +760,39 @@ fun VoiceAssistantOverlay(
 
     Surface(
         color = palette.surface.copy(alpha = 0.96f),
-        shape = RoundedCornerShape(18.dp),
+        shape = RoundedCornerShape(16.dp),
         border = BorderStroke(1.dp, palette.border),
         shadowElevation = 12.dp,
         modifier = modifier,
     ) {
-        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.weight(1f)) {
                     Box(
                         modifier = Modifier
-                            .size(40.dp)
+                            .size(36.dp)
                             .clip(CircleShape)
                             .background(orbBrush),
                         contentAlignment = Alignment.Center,
                     ) {
-                        Icon(Icons.Rounded.Mic, contentDescription = null, tint = Color.White, modifier = Modifier.size(20.dp))
+                        Icon(Icons.Rounded.Mic, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
                     }
                     Column {
                         Text(assistantName.uppercase(), color = palette.muted, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                        Text(statusMessage, color = palette.text, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                        Text(statusMessage, color = palette.text, fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
                 BarChip("Close", onClick = onClose)
             }
 
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(
+                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
                 listOf(
                     "Navigate to EV Fast Charge",
                     "Play next track",
@@ -775,7 +808,7 @@ fun VoiceAssistantOverlay(
                             text = "\"$cmd\"",
                             color = palette.text,
                             fontSize = 12.sp,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
                         )
                     }
                 }

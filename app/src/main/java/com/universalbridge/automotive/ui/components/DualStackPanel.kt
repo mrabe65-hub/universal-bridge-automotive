@@ -134,24 +134,24 @@ fun DualStackPanel(
             border = BorderStroke(1.dp, palette.border),
             modifier = Modifier
                 .fillMaxSize()
-                .padding(bottom = if (stack.widgets.size > 1) 6.dp else 0.dp),
+                .padding(bottom = if (stack.widgets.size > 1) 4.dp else 0.dp),
         ) {
             Column(modifier = Modifier.fillMaxSize()) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                        .padding(horizontal = 10.dp, vertical = 5.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
                         modifier = Modifier.weight(1f),
                     ) {
                         Box(
                             modifier = Modifier
-                                .size(26.dp)
+                                .size(24.dp)
                                 .clip(RoundedCornerShape(platformStyle.iconCornerDp.dp))
                                 .background(widgetBadgeColor(activeWidget, isIos)),
                             contentAlignment = Alignment.Center,
@@ -160,7 +160,7 @@ fun DualStackPanel(
                                 imageVector = widgetIcon(activeWidget),
                                 contentDescription = null,
                                 tint = Color.White,
-                                modifier = Modifier.size(15.dp),
+                                modifier = Modifier.size(14.dp),
                             )
                         }
                         Text(
@@ -174,14 +174,14 @@ fun DualStackPanel(
                         Text(
                             text = "${stack.activeIndex + 1}/${stack.widgets.size}",
                             color = palette.muted,
-                            fontSize = 12.sp,
+                            fontSize = 11.sp,
                             fontFamily = FontFamily.Monospace,
                         )
                     }
 
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
                     ) {
                         HeaderIconChip(
                             icon = Icons.Rounded.KeyboardArrowUp,
@@ -203,18 +203,18 @@ fun DualStackPanel(
                         }
                         Surface(
                             color = manageBg,
-                            shape = RoundedCornerShape(10.dp),
+                            shape = RoundedCornerShape(9.dp),
                             modifier = Modifier
-                                .height(36.dp)
+                                .height(32.dp)
                                 .clickable(enabled = !isLocked, onClick = onToggleManage),
                         ) {
                             Box(
-                                modifier = Modifier.padding(horizontal = 10.dp),
+                                modifier = Modifier.padding(horizontal = 9.dp),
                                 contentAlignment = Alignment.Center,
                             ) {
                                 Text(
                                     text = when {
-                                        isLocked -> "Parked Only"
+                                        isLocked -> "Parked"
                                         isManaging -> "Done"
                                         else -> "+ Stack"
                                     },
@@ -244,7 +244,7 @@ fun DualStackPanel(
                         userScrollEnabled = !isManaging && stack.widgets.size > 1 && activeWidget != WidgetId.NAV_MAP,
                         modifier = Modifier
                             .fillMaxSize()
-                            .padding(start = 12.dp, top = 10.dp, end = 22.dp, bottom = 10.dp),
+                            .padding(start = 10.dp, top = 7.dp, end = 18.dp, bottom = 7.dp),
                     ) { page ->
                         val widgetId = stack.widgets[page]
                         WidgetBodyContent(
@@ -474,9 +474,9 @@ private fun HeaderIconChip(
     val palette = LocalAutomotivePalette.current
     Surface(
         color = palette.surfaceAlt.copy(alpha = if (enabled) 1f else 0.35f),
-        shape = RoundedCornerShape(10.dp),
+        shape = RoundedCornerShape(9.dp),
         modifier = Modifier
-            .size(36.dp)
+            .size(32.dp)
             .clickable(enabled = enabled, onClick = onClick),
     ) {
         Box(contentAlignment = Alignment.Center) {

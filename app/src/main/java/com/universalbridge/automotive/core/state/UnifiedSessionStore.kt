@@ -1,7 +1,9 @@
 package com.universalbridge.automotive.core.state
 
+import com.universalbridge.automotive.core.model.ActiveTurnByTurnRoute
 import com.universalbridge.automotive.core.model.CalendarAgendaItem
 import com.universalbridge.automotive.core.model.CommunicationsState
+import com.universalbridge.automotive.core.model.DestinationStop
 import com.universalbridge.automotive.core.model.DisplayTheme
 import com.universalbridge.automotive.core.model.DriveMode
 import com.universalbridge.automotive.core.model.GeoPointData
@@ -390,6 +392,96 @@ class UnifiedSessionStore(
                 ),
             )
         }
+    }
+
+    fun addDestinationStop(stop: DestinationStop) {
+        _state.update { s ->
+            s.copy(navigation = s.navigation.copy(plannedStops = s.navigation.plannedStops + stop))
+        }
+    }
+
+    fun setPlannedStops(stops: List<DestinationStop>) {
+        _state.update { s ->
+            s.copy(navigation = s.navigation.copy(plannedStops = stops))
+        }
+    }
+
+    fun removeDestinationStop(stopId: String) {
+        _state.update { s ->
+            val updated = s.navigation.plannedStops.filterNot { it.id == stopId }
+            s.copy(
+                navigation = s.navigation.copy(
+                    plannedStops = updated,
+                    activeTurnByTurn = if (updated.isEmpty()) null else s.navigation.activeTurnByTurn,
+                    liveRoutePoints = if (updated.isEmpty()) emptyList() else s.navigation.liveRoutePoints,
+                    liveDestinationName = if (updated.isEmpty()) null else s.navigation.liveDestinationName,
+                    liveDestinationSummary = if (updated.isEmpty()) null else s.navigation.liveDestinationSummary,
+                ),
+            )
+        }
+    }
+
+    fun reorderDestinationStop(stopId: String, delta: Int): Boolean {
+        val currentStops = current.navigation.plannedStops
+        val idx = currentStops.indexOfFirst { it.id == stopId }
+        val target = idx + delta
+        if (idx == -1 || target !in currentStops.indices) return false
+        val reordered = currentStops.toMutableList().apply {
+            val item = removeAt(idx)
+            add(target, item)
+        }
+        _state.update { s ->
+            s.copy(navigation = s.navigation.copy(plannedStops = reordered))
+        }
+        return true
+    }
+
+    fun setActiveTurnByTurnRoute(route: ActiveTurnByTurnRoute?, statusMessage: String? = null) {
+        _state.update { s ->
+            s.copy(
+                navigation = s.navigation.copy(
+                    activeTurnByTurn = route,
+                    routeStatusMessage = statusMessage,
+                    liveRoutePoints = route?.polylinePoints ?: emptyList(),
+                    liveDestinationName = route?.finalDestination?.name,
+                    liveDestinationSummary = route?.let {
+                        val stopSuffix = if (it.stops.size > 1) " · ${it.stops.size} stops" else ""
+                        "${com.universalbridge.automotive.core.navigation.TurnByTurnEngine.formatDurationMinutes(it.remainingDurationSec)} · " +
+                            "${com.universalbridge.automotive.core.navigation.TurnByTurnEngine.formatDistanceImperial(it.remainingDistanceMeters)}$stopSuffix"
+                    },
+                ),
+            )
+        }
+    }
+
+    fun setRouteStatusMessage(message: String?) {
+        _state.update { s ->
+            s.copy(navigation = s.navigation.copy(routeStatusMessage = message))
+        }
+    }
+
+    fun clearTurnByTurnNavigation() {
+        _state.update { s ->
+            s.copy(
+                navigation = s.navigation.copy(
+                    plannedStops = emptyList(),
+                    activeTurnByTurn = null,
+                    routeStatusMessage = null,
+                    liveRoutePoints = emptyList(),
+                    liveDestinationName = null,
+                    liveDestinationSummary = null,
+                ),
+            )
+        }
+    }
+
+    fun toggleVoiceGuidance(): Boolean {
+        var enabled = true
+        _state.update { s ->
+            enabled = !s.navigation.voiceGuidanceEnabled
+            s.copy(navigation = s.navigation.copy(voiceGuidanceEnabled = enabled))
+        }
+        return enabled
     }
 
     fun updateLiveWeather(weather: WeatherState) {

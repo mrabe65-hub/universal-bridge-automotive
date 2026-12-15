@@ -86,9 +86,17 @@ data class PanelStackState(
 
 enum class TurnDirection {
     STRAIGHT,
+    SLIGHT_LEFT,
     LEFT,
+    SHARP_LEFT,
+    SLIGHT_RIGHT,
     RIGHT,
+    SHARP_RIGHT,
+    UTURN,
+    ROUNDABOUT,
     MERGE,
+    DEPART,
+    ARRIVE,
 }
 
 data class NavigationRoute(
@@ -161,6 +169,56 @@ data class GeoPointData(
     val longitude: Double,
 )
 
+data class PlaceSearchResult(
+    val id: String,
+    val name: String,
+    val subtitle: String,
+    val latitude: Double,
+    val longitude: Double,
+)
+
+data class DestinationStop(
+    val id: String,
+    val name: String,
+    val address: String,
+    val latitude: Double,
+    val longitude: Double,
+)
+
+data class TurnStep(
+    val index: Int,
+    val instruction: String,
+    val roadName: String,
+    val turnDirection: TurnDirection,
+    val distanceMeters: Double,
+    val durationSec: Double,
+    val maneuverPoint: GeoPointData,
+    val legIndex: Int = 0,
+)
+
+data class ActiveTurnByTurnRoute(
+    val stops: List<DestinationStop>,
+    val steps: List<TurnStep>,
+    val currentStepIndex: Int = 0,
+    val completedStopCount: Int = 0,
+    val polylinePoints: List<GeoPointData>,
+    val totalDistanceMeters: Double,
+    val totalDurationSec: Double,
+    val remainingDistanceMeters: Double = totalDistanceMeters,
+    val remainingDurationSec: Double = totalDurationSec,
+    val nextManeuverDistanceMeters: Double = steps.firstOrNull()?.distanceMeters ?: 0.0,
+    val arrived: Boolean = false,
+) {
+    val currentStep: TurnStep?
+        get() = steps.getOrNull(currentStepIndex)
+
+    val nextStep: TurnStep?
+        get() = steps.getOrNull(currentStepIndex + 1)
+
+    val finalDestination: DestinationStop?
+        get() = stops.lastOrNull()
+}
+
 enum class DisplayTheme {
     NIGHT,
     DAY,
@@ -182,6 +240,10 @@ data class NavigationState(
     val longitude: Double? = null,
     val bearingDeg: Float = 0f,
     val locationLabel: String = "San Francisco Bay",
+    val plannedStops: List<DestinationStop> = emptyList(),
+    val activeTurnByTurn: ActiveTurnByTurnRoute? = null,
+    val routeStatusMessage: String? = null,
+    val voiceGuidanceEnabled: Boolean = true,
     val liveDestinationName: String? = null,
     val liveDestinationSummary: String? = null,
     val liveRoutePoints: List<GeoPointData> = emptyList(),

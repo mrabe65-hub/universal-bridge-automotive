@@ -15,13 +15,17 @@ import com.universalbridge.automotive.core.fixtures.SampleDevices
 import com.universalbridge.automotive.core.model.CalendarAgendaItem
 import com.universalbridge.automotive.core.model.ConnectedDeviceDescriptor
 import com.universalbridge.automotive.core.model.ConnectionTransport
+import com.universalbridge.automotive.core.model.DestinationStop
 import com.universalbridge.automotive.core.model.DeviceCapabilities
 import com.universalbridge.automotive.core.model.DisplayTheme
 import com.universalbridge.automotive.core.model.DriveMode
+import com.universalbridge.automotive.core.model.GeoPointData
 import com.universalbridge.automotive.core.model.LifecycleStage
 import com.universalbridge.automotive.core.model.PanelId
+import com.universalbridge.automotive.core.model.PlaceSearchResult
 import com.universalbridge.automotive.core.model.UnifiedSessionState
 import com.universalbridge.automotive.core.model.WidgetId
+import com.universalbridge.automotive.core.navigation.TurnByTurnEngine
 import com.universalbridge.automotive.data.PreferencesRepository
 import com.universalbridge.automotive.hardware.HardwareDeviceBridge
 import com.universalbridge.automotive.live.LiveCalendarRepository
@@ -30,6 +34,7 @@ import com.universalbridge.automotive.live.LiveDeviceTelemetry
 import com.universalbridge.automotive.live.LiveLocationProvider
 import com.universalbridge.automotive.live.LiveMediaCommsHub
 import com.universalbridge.automotive.live.LiveWeatherAndRoutingRepository
+import com.universalbridge.automotive.live.VoiceGuidanceSpeaker
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -55,6 +60,13 @@ data class HeadUnitUiState(
     val voiceOverlayVisible: Boolean = false,
     val voiceStatusMessage: String = "Listening — choose a quick voice command",
     val devDrawerVisible: Boolean = false,
+    val routePlannerVisible: Boolean = false,
+    val turnListVisible: Boolean = false,
+    val searchQuery: String = "",
+    val searchResults: List<PlaceSearchResult> = emptyList(),
+    val isSearchingPlaces: Boolean = false,
+    val isCalculatingRoute: Boolean = false,
+    val searchMessage: String? = null,
     val discoveredHardware: List<ConnectedDeviceDescriptor> = emptyList(),
     val hasLocationPermission: Boolean = false,
     val hasCalendarPermission: Boolean = false,
@@ -71,6 +83,7 @@ class HeadUnitViewModel(application: Application) : AndroidViewModel(application
     private val locationProvider = LiveLocationProvider(application)
     private val calendarRepository = LiveCalendarRepository(application)
     private val deviceStatusProvider = LiveDeviceStatusProvider(application)
+    private val voiceSpeaker = VoiceGuidanceSpeaker(application)
 
     val bridgeManager = BridgeManager()
     val session = bridgeManager.session
@@ -91,6 +104,8 @@ class HeadUnitViewModel(application: Application) : AndroidViewModel(application
     private var lastGeocodeLat: Double? = null
     private var lastGeocodeLon: Double? = null
     private var resolvedAreaLabel: String? = null
+    private var lastAnnouncedCueKey: String? = null
+    private var lastRerouteMs = 0L
 
     init {
         viewModelScope.launch {
@@ -150,7 +165,6 @@ class HeadUnitViewModel(application: Application) : AndroidViewModel(application
             }
         }
 
-        // Listen for real USB attach/detach events on Android tablets and AAOS head units
         runCatching {
             usbReceiver = hardwareBridge.registerUsbListener(
                 onAttached = { descriptor ->
@@ -163,7 +177,6 @@ class HeadUnitViewModel(application: Application) : AndroidViewModel(application
             )
         }
 
-        // 1-second media & call duration ticker + 15-second device battery/network refresh
         viewModelScope.launch {
             var ticks = 0
             while (isActive) {
@@ -182,6 +195,7 @@ class HeadUnitViewModel(application: Application) : AndroidViewModel(application
 
     override fun onCleared() {
         locationProvider.stopUpdates()
+        voiceSpeaker.shutdown()
         usbReceiver?.let { receiver ->
             runCatching { appContext.unregisterReceiver(receiver) }
         }
@@ -189,11 +203,6 @@ class HeadUnitViewModel(application: Application) : AndroidViewModel(application
         super.onCleared()
     }
 
-    /**
-     * Re-checks Android runtime permissions and Notification Access (called on
-     * startup, after permission dialogs, and in Activity.onResume) and activates
-     * all granted live feeds automatically.
-     */
     fun refreshPermissionsAndLiveFeeds() {
         val hasLoc = locationProvider.hasLocationPermission()
         val hasCal = calendarRepository.hasCalendarPermission()
@@ -250,7 +259,6 @@ class HeadUnitViewModel(application: Application) : AndroidViewModel(application
                 applySpeedToMotionLock = applySpeed,
             )
 
-            // Automatically close edit overlays when real GPS speed enters Drive
             if (applySpeed && !wasLocked && session.current.isMotionLocked) {
                 _uiState.update {
                     it.copy(
@@ -264,8 +272,247 @@ class HeadUnitViewModel(application: Application) : AndroidViewModel(application
                 )
             }
 
+            // Advance active Turn-by-Turn route on live GPS fixes
+            val activeNav = session.current.navigation.activeTurnByTurn
+            if (activeNav != null && !activeNav.arrived) {
+                val progress = TurnByTurnEngine.updateWithLocation(
+                    route = activeNav,
+                    currentPos = GeoPointData(fix.latitude, fix.longitude),
+                    lastAnnouncedKey = lastAnnouncedCueKey,
+                )
+                session.setActiveTurnByTurnRoute(progress.route)
+
+                if (progress.spokenAnnouncement != null) {
+                    lastAnnouncedCueKey = progress.announcementKey
+                    if (session.current.navigation.voiceGuidanceEnabled) {
+                        voiceSpeaker.speak(progress.spokenAnnouncement)
+                    }
+                }
+
+                if (progress.needsReroute) {
+                    val now = System.currentTimeMillis()
+                    if (now - lastRerouteMs > 12_000L && !_uiState.value.isCalculatingRoute) {
+                        lastRerouteMs = now
+                        val remainingStops = activeNav.stops.drop(activeNav.completedStopCount)
+                        if (remainingStops.isNotEmpty()) {
+                            bridgeManager.logCustomEvent(LifecycleStage.STACK, "Off route — recalculating multi-stop turn-by-turn")
+                            if (session.current.navigation.voiceGuidanceEnabled) {
+                                voiceSpeaker.speak("Rerouting.")
+                            }
+                            calculateAndStartMultiStopRoute(remainingStops, closePlanner = false, speakSummary = false)
+                        }
+                    }
+                }
+            }
+
             maybeRefreshAreaAndWeather(fix.latitude, fix.longitude, force = false)
         }
+    }
+
+    // =========================================================================
+    // Multi-Destination Route Planner & Turn-by-Turn Actions
+    // =========================================================================
+    fun openRoutePlanner() {
+        _uiState.update {
+            it.copy(
+                routePlannerVisible = true,
+                turnListVisible = false,
+                searchMessage = null,
+            )
+        }
+    }
+
+    fun closeRoutePlanner() {
+        _uiState.update { it.copy(routePlannerVisible = false) }
+    }
+
+    fun toggleTurnList() {
+        _uiState.update { it.copy(turnListVisible = !it.turnListVisible) }
+    }
+
+    fun closeTurnList() {
+        _uiState.update { it.copy(turnListVisible = false) }
+    }
+
+    fun updateSearchQuery(query: String) {
+        _uiState.update { it.copy(searchQuery = query) }
+    }
+
+    fun searchDestinations(rawQuery: String = _uiState.value.searchQuery) {
+        val query = rawQuery.trim()
+        if (query.isEmpty()) {
+            _uiState.update { it.copy(searchResults = emptyList(), searchMessage = "Enter a place, address, or POI") }
+            return
+        }
+        _uiState.update {
+            it.copy(
+                searchQuery = query,
+                isSearchingPlaces = true,
+                searchMessage = null,
+            )
+        }
+
+        val nearLat = session.current.navigation.latitude
+        val nearLon = session.current.navigation.longitude
+
+        viewModelScope.launch {
+            var results = LiveWeatherAndRoutingRepository.searchPlaces(
+                query = query,
+                nearLat = nearLat,
+                nearLon = nearLon,
+                limit = 5,
+            )
+
+            // Fallback to Android Geocoder if Nominatim returned nothing
+            if (results.isEmpty()) {
+                val fallback = locationProvider.geocodeAddress(query)
+                if (fallback != null) {
+                    results = listOf(
+                        PlaceSearchResult(
+                            id = "geo-${System.currentTimeMillis()}",
+                            name = query,
+                            subtitle = String.format("%.4f, %.4f", fallback.first, fallback.second),
+                            latitude = fallback.first,
+                            longitude = fallback.second,
+                        ),
+                    )
+                }
+            }
+
+            _uiState.update {
+                it.copy(
+                    isSearchingPlaces = false,
+                    searchResults = results,
+                    searchMessage = if (results.isEmpty()) "No matching places found for \"$query\"" else null,
+                )
+            }
+        }
+    }
+
+    fun addDestinationStop(result: PlaceSearchResult, startImmediately: Boolean = false) {
+        val stop = DestinationStop(
+            id = "stop-${System.currentTimeMillis()}-${result.id}",
+            name = result.name,
+            address = result.subtitle,
+            latitude = result.latitude,
+            longitude = result.longitude,
+        )
+        session.addDestinationStop(stop)
+        _uiState.update {
+            it.copy(
+                searchQuery = "",
+                searchResults = emptyList(),
+                searchMessage = "Added stop: ${stop.name}",
+            )
+        }
+        bridgeManager.logCustomEvent(LifecycleStage.STACK, "Added destination stop -> ${stop.name}")
+
+        if (startImmediately || session.current.navigation.activeTurnByTurn != null) {
+            calculateAndStartMultiStopRoute(
+                stops = session.current.navigation.plannedStops,
+                closePlanner = startImmediately,
+                speakSummary = true,
+            )
+        }
+    }
+
+    fun removeDestinationStop(stopId: String) {
+        val wasActive = session.current.navigation.activeTurnByTurn != null
+        session.removeDestinationStop(stopId)
+        val remaining = session.current.navigation.plannedStops
+        if (wasActive && remaining.isNotEmpty()) {
+            calculateAndStartMultiStopRoute(remaining, closePlanner = false, speakSummary = false)
+        }
+    }
+
+    fun reorderDestinationStop(stopId: String, delta: Int) {
+        if (!session.reorderDestinationStop(stopId, delta)) return
+        if (session.current.navigation.activeTurnByTurn != null) {
+            calculateAndStartMultiStopRoute(
+                stops = session.current.navigation.plannedStops,
+                closePlanner = false,
+                speakSummary = false,
+            )
+        }
+    }
+
+    fun startPlannedRoute() {
+        val stops = session.current.navigation.plannedStops
+        if (stops.isEmpty()) {
+            _uiState.update { it.copy(searchMessage = "Search and add at least one destination first") }
+            return
+        }
+        calculateAndStartMultiStopRoute(stops, closePlanner = true, speakSummary = true)
+    }
+
+    private fun calculateAndStartMultiStopRoute(
+        stops: List<DestinationStop>,
+        closePlanner: Boolean,
+        speakSummary: Boolean,
+    ) {
+        if (stops.isEmpty()) return
+        val originLat = session.current.navigation.latitude
+        val originLon = session.current.navigation.longitude
+        if (originLat == null || originLon == null) {
+            _uiState.update {
+                it.copy(searchMessage = "Enable GPS first so we know your starting location")
+            }
+            return
+        }
+
+        _uiState.update { it.copy(isCalculatingRoute = true, searchMessage = "Calculating turn-by-turn route...") }
+        session.setRouteStatusMessage("Calculating route...")
+
+        viewModelScope.launch {
+            val route = LiveWeatherAndRoutingRepository.fetchMultiStopTurnByTurnRoute(
+                originLat = originLat,
+                originLon = originLon,
+                stops = stops,
+            )
+            _uiState.update { it.copy(isCalculatingRoute = false) }
+
+            if (route == null) {
+                _uiState.update { it.copy(searchMessage = "Could not calculate driving route — check internet connection") }
+                session.setRouteStatusMessage(null)
+                return@launch
+            }
+
+            lastAnnouncedCueKey = null
+            session.setPlannedStops(stops)
+            session.setActiveTurnByTurnRoute(route)
+            if (closePlanner) {
+                _uiState.update { it.copy(routePlannerVisible = false, searchMessage = null) }
+            } else {
+                _uiState.update { it.copy(searchMessage = null) }
+            }
+            focusWidget(WidgetId.NAV_MAP, PanelId.LEFT)
+
+            val distStr = TurnByTurnEngine.formatDistanceImperial(route.totalDistanceMeters)
+            val etaStr = TurnByTurnEngine.formatDurationMinutes(route.totalDurationSec)
+            bridgeManager.logCustomEvent(
+                LifecycleStage.STACK,
+                "Turn-by-turn started (${stops.size} stop${if (stops.size > 1) "s" else ""}: $distStr, $etaStr)",
+            )
+
+            if (speakSummary && session.current.navigation.voiceGuidanceEnabled) {
+                val firstStep = route.currentStep?.instruction ?: "Proceed to the route"
+                val destName = route.finalDestination?.name ?: "your destination"
+                voiceSpeaker.speak("Starting navigation to $destName, $etaStr. $firstStep.")
+            }
+        }
+    }
+
+    fun clearTurnByTurnNavigation() {
+        voiceSpeaker.stop()
+        lastAnnouncedCueKey = null
+        session.clearTurnByTurnNavigation()
+        _uiState.update { it.copy(turnListVisible = false, searchMessage = null) }
+        bridgeManager.logCustomEvent(LifecycleStage.STACK, "Ended turn-by-turn navigation")
+    }
+
+    fun toggleVoiceGuidance() {
+        val enabled = session.toggleVoiceGuidance()
+        if (!enabled) voiceSpeaker.stop()
     }
 
     fun refreshLiveWeatherNow() {
@@ -335,7 +582,7 @@ class HeadUnitViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun routeToAgendaItem(item: CalendarAgendaItem) {
-        if (item.routeId != null) {
+        if (item.routeId != null && !session.current.navigation.gpsActive) {
             selectRoute(item.routeId, focusNav = true)
             return
         }
@@ -345,49 +592,29 @@ class HeadUnitViewModel(application: Application) : AndroidViewModel(application
         } ?: item.title
 
         focusWidget(WidgetId.NAV_MAP, PanelId.LEFT)
-        val originLat = session.current.navigation.latitude
-        val originLon = session.current.navigation.longitude
-
-        if (originLat == null || originLon == null) {
-            session.updateLiveRoute(
-                destinationName = item.title,
-                summary = query,
-                points = emptyList(),
-            )
-            return
-        }
+        val nearLat = session.current.navigation.latitude
+        val nearLon = session.current.navigation.longitude
 
         viewModelScope.launch {
-            session.updateLiveRoute(item.title, "Calculating route to $query...", emptyList())
-            val dest = locationProvider.geocodeAddress(query)
-            if (dest == null) {
-                session.updateLiveRoute(item.title, query, emptyList())
+            session.setRouteStatusMessage("Finding $query...")
+            val results = LiveWeatherAndRoutingRepository.searchPlaces(query, nearLat, nearLon, limit = 1)
+            val match = results.firstOrNull() ?: locationProvider.geocodeAddress(query)?.let { (lat, lon) ->
+                PlaceSearchResult("agenda-${item.id}", item.title, query, lat, lon)
+            }
+            if (match == null) {
+                session.setRouteStatusMessage(null)
                 return@launch
             }
-            val route = LiveWeatherAndRoutingRepository.fetchDrivingRoute(
-                originLat = originLat,
-                originLon = originLon,
-                destLat = dest.first,
-                destLon = dest.second,
+            val stop = DestinationStop(
+                id = "agenda-${item.id}-${System.currentTimeMillis()}",
+                name = item.title,
+                address = match.subtitle,
+                latitude = match.latitude,
+                longitude = match.longitude,
             )
-            if (route != null) {
-                session.updateLiveRoute(
-                    destinationName = item.title,
-                    summary = "${route.etaMinutes} min · ${route.distanceMiles} mi · $query",
-                    points = route.polylinePoints,
-                )
-                bridgeManager.logCustomEvent(
-                    LifecycleStage.STACK,
-                    "Live route plotted -> ${item.title} (${route.distanceMiles} mi, ${route.etaMinutes} min)",
-                )
-            } else {
-                session.updateLiveRoute(item.title, query, emptyList())
-            }
+            val updatedStops = session.current.navigation.plannedStops + stop
+            calculateAndStartMultiStopRoute(updatedStops, closePlanner = true, speakSummary = true)
         }
-    }
-
-    fun clearLiveRoute() {
-        session.updateLiveRoute(null, null, emptyList())
     }
 
     fun connectDevice(device: ConnectedDeviceDescriptor) {
@@ -467,7 +694,6 @@ class HeadUnitViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun toggleMotionState() {
-        // Manual gear toggle temporarily pauses auto GPS speed override so Park/Drive can be tested indoors
         _uiState.update { it.copy(autoGpsSpeedLockout = false) }
         val nextSpeed = if (session.current.isMotionLocked) 0 else 42
         session.setSpeedMph(nextSpeed)
@@ -616,9 +842,15 @@ class HeadUnitViewModel(application: Application) : AndroidViewModel(application
         session.triggerVoiceCommand(command, assistant)
         val status = when {
             command.contains("EV Fast Charge", ignoreCase = true) -> {
-                session.selectRoute("supercharger")
-                focusWidget(WidgetId.NAV_MAP, PanelId.LEFT)
-                "$assistant: Rerouted to Harbor EV Fast Charge Hub."
+                if (session.current.navigation.gpsActive) {
+                    openRoutePlanner()
+                    searchDestinations("EV Charging Station")
+                    "$assistant: Searching nearby EV chargers..."
+                } else {
+                    session.selectRoute("supercharger")
+                    focusWidget(WidgetId.NAV_MAP, PanelId.LEFT)
+                    "$assistant: Rerouted to Harbor EV Fast Charge Hub."
+                }
             }
 
             command.contains("next track", ignoreCase = true) -> {
@@ -651,7 +883,7 @@ class HeadUnitViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun selectRoute(routeId: String, focusNav: Boolean = false) {
-        session.updateLiveRoute(null, null, emptyList())
+        session.clearTurnByTurnNavigation()
         session.selectRoute(routeId)
         if (focusNav) focusWidget(WidgetId.NAV_MAP, PanelId.LEFT)
     }

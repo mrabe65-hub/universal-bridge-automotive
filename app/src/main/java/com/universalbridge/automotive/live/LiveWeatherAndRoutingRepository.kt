@@ -1,13 +1,20 @@
 package com.universalbridge.automotive.live
 
+import com.universalbridge.automotive.core.model.ActiveTurnByTurnRoute
+import com.universalbridge.automotive.core.model.DestinationStop
 import com.universalbridge.automotive.core.model.GeoPointData
+import com.universalbridge.automotive.core.model.PlaceSearchResult
+import com.universalbridge.automotive.core.model.TurnDirection
+import com.universalbridge.automotive.core.model.TurnStep
 import com.universalbridge.automotive.core.model.WeatherForecastSlot
 import com.universalbridge.automotive.core.model.WeatherState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import org.json.JSONArray
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
+import java.net.URLEncoder
 import java.time.LocalDateTime
 import java.time.LocalTime
 import java.time.format.DateTimeFormatter
@@ -21,12 +28,14 @@ data class LiveRouteResult(
 )
 
 /**
- * Fetches free, no-API-key live weather from Open-Meteo and free road routing
- * geometry from the public OSRM demo server using built-in [HttpURLConnection].
+ * Free, no-API-key automotive network repository:
+ * - Live weather & hourly forecast via Open-Meteo
+ * - Address & POI search via OpenStreetMap Nominatim (biased around live GPS)
+ * - Multi-destination turn-by-turn driving routes via OSRM (`steps=true`)
  */
 object LiveWeatherAndRoutingRepository {
-    private const val CONNECT_TIMEOUT_MS = 8_000
-    private const val READ_TIMEOUT_MS = 8_000
+    private const val CONNECT_TIMEOUT_MS = 9_000
+    private const val READ_TIMEOUT_MS = 9_000
 
     suspend fun fetchLiveWeather(
         latitude: Double,
@@ -51,6 +60,59 @@ object LiveWeatherAndRoutingRepository {
         }.getOrNull()
     }
 
+    /**
+     * Searches real addresses and places via OpenStreetMap Nominatim, biased
+     * toward the user's current GPS coordinates when available.
+     */
+    suspend fun searchPlaces(
+        query: String,
+        nearLat: Double? = null,
+        nearLon: Double? = null,
+        limit: Int = 5,
+    ): List<PlaceSearchResult> = withContext(Dispatchers.IO) {
+        val trimmed = query.trim()
+        if (trimmed.isEmpty()) return@withContext emptyList()
+        val encoded = URLEncoder.encode(trimmed, "UTF-8")
+        val viewboxParam = if (nearLat != null && nearLon != null) {
+            val left = nearLon - 0.35
+            val right = nearLon + 0.35
+            val top = nearLat + 0.35
+            val bottom = nearLat - 0.35
+            String.format(Locale.US, "&viewbox=%.4f,%.4f,%.4f,%.4f", left, top, right, bottom)
+        } else {
+            ""
+        }
+        val url = "https://nominatim.openstreetmap.org/search?q=$encoded&format=jsonv2&addressdetails=1&limit=$limit$viewboxParam"
+        runCatching {
+            val body = httpGet(url)
+            parseNominatimResults(body)
+        }.getOrDefault(emptyList())
+    }
+
+    /**
+     * Fetches a full multi-stop turn-by-turn driving route from OSRM:
+     * `origin -> stop[0] -> stop[1] -> ... -> stop[n-1]`.
+     */
+    suspend fun fetchMultiStopTurnByTurnRoute(
+        originLat: Double,
+        originLon: Double,
+        stops: List<DestinationStop>,
+    ): ActiveTurnByTurnRoute? = withContext(Dispatchers.IO) {
+        if (stops.isEmpty()) return@withContext null
+        val waypoints = buildList {
+            add(String.format(Locale.US, "%.5f,%.5f", originLon, originLat))
+            stops.forEach { stop ->
+                add(String.format(Locale.US, "%.5f,%.5f", stop.longitude, stop.latitude))
+            }
+        }.joinToString(";")
+
+        val url = "https://router.project-osrm.org/route/v1/driving/$waypoints?overview=full&geometries=geojson&steps=true"
+        runCatching {
+            val body = httpGet(url)
+            parseOsrmMultiStopRoute(body, stops)
+        }.getOrNull()
+    }
+
     suspend fun fetchDrivingRoute(
         originLat: Double,
         originLon: Double,
@@ -71,9 +133,211 @@ object LiveWeatherAndRoutingRepository {
         }.getOrNull()
     }
 
-    /**
-     * Pure JSON parser for Open-Meteo responses (unit-tested without network).
-     */
+    fun parseNominatimResults(jsonText: String): List<PlaceSearchResult> {
+        val array = JSONArray(jsonText)
+        return buildList {
+            for (i in 0 until array.length()) {
+                val obj = array.optJSONObject(i) ?: continue
+                val lat = obj.optString("lat").toDoubleOrNull() ?: continue
+                val lon = obj.optString("lon").toDoubleOrNull() ?: continue
+                val displayName = obj.optString("display_name").trim()
+                val explicitName = obj.optString("name").trim()
+                val parts = displayName.split(",").map { it.trim() }.filter { it.isNotEmpty() }
+                val title = explicitName.ifBlank { parts.firstOrNull() ?: "Destination" }
+                val subtitle = parts
+                    .drop(if (explicitName.isBlank() && parts.isNotEmpty()) 1 else 0)
+                    .take(3)
+                    .joinToString(", ")
+                    .ifBlank { displayName }
+                val id = obj.optString("place_id").ifBlank { "$lat,$lon,$i" }
+                add(
+                    PlaceSearchResult(
+                        id = id,
+                        name = title,
+                        subtitle = subtitle,
+                        latitude = lat,
+                        longitude = lon,
+                    ),
+                )
+            }
+        }
+    }
+
+    fun parseOsrmMultiStopRoute(
+        jsonText: String,
+        stops: List<DestinationStop>,
+    ): ActiveTurnByTurnRoute? {
+        val root = JSONObject(jsonText)
+        val routes = root.optJSONArray("routes") ?: return null
+        if (routes.length() == 0) return null
+        val routeObj = routes.getJSONObject(0)
+
+        val totalDistance = routeObj.optDouble("distance", 0.0)
+        val totalDuration = routeObj.optDouble("duration", 0.0)
+        val coords = routeObj.optJSONObject("geometry")?.optJSONArray("coordinates") ?: return null
+
+        val polylinePoints = buildList {
+            for (i in 0 until coords.length()) {
+                val pair = coords.optJSONArray(i) ?: continue
+                if (pair.length() >= 2) {
+                    add(GeoPointData(latitude = pair.optDouble(1), longitude = pair.optDouble(0)))
+                }
+            }
+        }
+        if (polylinePoints.size < 2) return null
+
+        val legs = routeObj.optJSONArray("legs") ?: return null
+        val steps = mutableListOf<TurnStep>()
+        var globalIdx = 0
+
+        for (legIdx in 0 until legs.length()) {
+            val leg = legs.optJSONObject(legIdx) ?: continue
+            val legSteps = leg.optJSONArray("steps") ?: continue
+            val stopForLeg = stops.getOrNull(legIdx)
+
+            for (s in 0 until legSteps.length()) {
+                val stepObj = legSteps.optJSONObject(s) ?: continue
+                val maneuver = stepObj.optJSONObject("maneuver") ?: continue
+                val loc = maneuver.optJSONArray("location") ?: continue
+                if (loc.length() < 2) continue
+
+                val type = maneuver.optString("type", "continue")
+                val modifier = maneuver.optString("modifier", "")
+                val exitNum = maneuver.optInt("exit", 0)
+                val roadName = stepObj.optString("name", "").trim()
+                val ref = stepObj.optString("ref", "").trim()
+                val roadDisplay = when {
+                    roadName.isNotBlank() -> roadName
+                    ref.isNotBlank() -> ref
+                    else -> ""
+                }
+
+                val direction = mapOsrmDirection(type, modifier)
+                val isFinalLeg = legIdx == legs.length() - 1
+                val instruction = formatOsrmInstruction(
+                    type = type,
+                    modifier = modifier,
+                    roadDisplay = roadDisplay,
+                    exitNum = exitNum,
+                    stopName = stopForLeg?.name,
+                    stopNumber = legIdx + 1,
+                    isFinalLeg = isFinalLeg,
+                )
+
+                steps += TurnStep(
+                    index = globalIdx++,
+                    instruction = instruction,
+                    roadName = roadDisplay,
+                    turnDirection = direction,
+                    distanceMeters = stepObj.optDouble("distance", 0.0),
+                    durationSec = stepObj.optDouble("duration", 0.0),
+                    maneuverPoint = GeoPointData(
+                        latitude = loc.optDouble(1),
+                        longitude = loc.optDouble(0),
+                    ),
+                    legIndex = legIdx,
+                )
+            }
+        }
+
+        if (steps.isEmpty()) return null
+
+        val firstUpcomingIdx = if (steps.size > 1 && steps[0].turnDirection == TurnDirection.DEPART) 1 else 0
+        val initialManeuverDist = if (firstUpcomingIdx == 1) steps[0].distanceMeters else steps[0].distanceMeters
+
+        return ActiveTurnByTurnRoute(
+            stops = stops,
+            steps = steps,
+            currentStepIndex = firstUpcomingIdx,
+            completedStopCount = 0,
+            polylinePoints = polylinePoints,
+            totalDistanceMeters = totalDistance,
+            totalDurationSec = totalDuration,
+            remainingDistanceMeters = totalDistance,
+            remainingDurationSec = totalDuration,
+            nextManeuverDistanceMeters = initialManeuverDist,
+            arrived = false,
+        )
+    }
+
+    private fun mapOsrmDirection(type: String, modifier: String): TurnDirection {
+        return when (type.lowercase(Locale.US)) {
+            "depart" -> TurnDirection.DEPART
+            "arrive" -> TurnDirection.ARRIVE
+            "merge" -> TurnDirection.MERGE
+            "roundabout", "rotary", "roundabout turn" -> TurnDirection.ROUNDABOUT
+            else -> when (modifier.lowercase(Locale.US)) {
+                "uturn" -> TurnDirection.UTURN
+                "sharp left" -> TurnDirection.SHARP_LEFT
+                "left" -> TurnDirection.LEFT
+                "slight left" -> TurnDirection.SLIGHT_LEFT
+                "sharp right" -> TurnDirection.SHARP_RIGHT
+                "right" -> TurnDirection.RIGHT
+                "slight right" -> TurnDirection.SLIGHT_RIGHT
+                else -> TurnDirection.STRAIGHT
+            }
+        }
+    }
+
+    private fun formatOsrmInstruction(
+        type: String,
+        modifier: String,
+        roadDisplay: String,
+        exitNum: Int,
+        stopName: String?,
+        stopNumber: Int,
+        isFinalLeg: Boolean,
+    ): String {
+        val ontoRoad = if (roadDisplay.isNotBlank()) " onto $roadDisplay" else ""
+        val modClean = modifier.lowercase(Locale.US)
+        return when (type.lowercase(Locale.US)) {
+            "depart" -> if (roadDisplay.isNotBlank()) "Head out on $roadDisplay" else "Start driving"
+            "arrive" -> {
+                if (isFinalLeg) {
+                    "Arrive at ${stopName ?: "destination"}"
+                } else {
+                    "Arrive at Stop $stopNumber: ${stopName ?: "waypoint"}"
+                }
+            }
+
+            "merge" -> "Merge${if (modClean.isNotBlank()) " $modClean" else ""}$ontoRoad"
+            "on ramp", "off ramp" -> {
+                val side = if (modClean.contains("left")) "left" else if (modClean.contains("right")) "right" else ""
+                val verb = if (type.equals("off ramp", ignoreCase = true)) "Take exit" else "Take ramp"
+                "$verb${if (side.isNotBlank()) " on the $side" else ""}$ontoRoad"
+            }
+
+            "fork" -> {
+                val keep = if (modClean.contains("left")) "Keep left" else if (modClean.contains("right")) "Keep right" else "Continue"
+                "$keep$ontoRoad"
+            }
+
+            "roundabout", "rotary", "roundabout turn" -> {
+                val ordinal = when (exitNum) {
+                    1 -> "1st"
+                    2 -> "2nd"
+                    3 -> "3rd"
+                    in 4..9 -> "${exitNum}th"
+                    else -> ""
+                }
+                if (ordinal.isNotBlank()) "Take the $ordinal exit$ontoRoad" else "Enter roundabout$ontoRoad"
+            }
+
+            "turn", "end of road", "new name", "continue" -> when (modClean) {
+                "uturn" -> "Make a U-turn$ontoRoad"
+                "sharp left" -> "Sharp left$ontoRoad"
+                "left" -> "Turn left$ontoRoad"
+                "slight left" -> "Keep left$ontoRoad"
+                "sharp right" -> "Sharp right$ontoRoad"
+                "right" -> "Turn right$ontoRoad"
+                "slight right" -> "Keep right$ontoRoad"
+                else -> if (roadDisplay.isNotBlank()) "Continue on $roadDisplay" else "Continue straight"
+            }
+
+            else -> if (roadDisplay.isNotBlank()) "Continue on $roadDisplay" else "Continue straight"
+        }
+    }
+
     fun parseOpenMeteoWeather(
         jsonText: String,
         locationName: String,
@@ -150,9 +414,7 @@ object LiveWeatherAndRoutingRepository {
             for (i in 0 until coords.length()) {
                 val pair = coords.optJSONArray(i) ?: continue
                 if (pair.length() >= 2) {
-                    val lon = pair.optDouble(0)
-                    val lat = pair.optDouble(1)
-                    add(GeoPointData(latitude = lat, longitude = lon))
+                    add(GeoPointData(latitude = pair.optDouble(1), longitude = pair.optDouble(0)))
                 }
             }
         }
@@ -198,7 +460,7 @@ object LiveWeatherAndRoutingRepository {
             requestMethod = "GET"
             connectTimeout = CONNECT_TIMEOUT_MS
             readTimeout = READ_TIMEOUT_MS
-            setRequestProperty("User-Agent", "UniversalBridgeAutomotive/1.0 (Android)")
+            setRequestProperty("User-Agent", "UniversalBridgeAutomotive/1.1 (Android; OpenStreetMap)")
         }
         return try {
             val code = conn.responseCode
