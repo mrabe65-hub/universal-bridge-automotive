@@ -56,6 +56,7 @@ data class HeadUnitUiState(
     val managingPanel: PanelId? = null,
     val wrapStackNavigation: Boolean = true,
     val showSwipeHints: Boolean = true,
+    val keepScreenOn: Boolean = true,
     val leftPanelRatio: Float = 0.5f,
     val autoGpsSpeedLockout: Boolean = true,
     val activeMediaPackageName: String? = null,
@@ -124,6 +125,7 @@ class HeadUnitViewModel(application: Application) : AndroidViewModel(application
                 it.copy(
                     wrapStackNavigation = saved.wrapStackNavigation,
                     showSwipeHints = saved.showSwipeHints,
+                    keepScreenOn = saved.keepScreenOn,
                     leftPanelRatio = saved.leftPanelRatio.coerceIn(0.28f, 0.72f),
                 )
             }
@@ -843,6 +845,12 @@ class HeadUnitViewModel(application: Application) : AndroidViewModel(application
         }
         session.setDisplayTheme(next)
         viewModelScope.launch { preferences.saveDisplayTheme(next) }
+    }
+
+    fun toggleKeepScreenOn() {
+        val next = !_uiState.value.keepScreenOn
+        _uiState.update { it.copy(keepScreenOn = next) }
+        viewModelScope.launch { preferences.saveKeepScreenOn(next) }
     }
 
     fun toggleWrapStackNavigation() {

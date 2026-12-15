@@ -27,6 +27,7 @@ data class PersistedHeadUnitSettings(
     val displayTheme: DisplayTheme? = null,
     val wrapStackNavigation: Boolean = true,
     val showSwipeHints: Boolean = true,
+    val keepScreenOn: Boolean = true,
     val leftPanelRatio: Float = 0.5f,
 )
 
@@ -39,6 +40,7 @@ class PreferencesRepository(private val context: Context) {
         val DISPLAY_THEME = stringPreferencesKey("display_theme")
         val WRAP_STACK_NAVIGATION = booleanPreferencesKey("wrap_stack_navigation")
         val SHOW_SWIPE_HINTS = booleanPreferencesKey("show_swipe_hints")
+        val KEEP_SCREEN_ON = booleanPreferencesKey("keep_screen_on")
         val LEFT_PANEL_RATIO = floatPreferencesKey("left_panel_ratio")
     }
 
@@ -53,6 +55,7 @@ class PreferencesRepository(private val context: Context) {
             },
             wrapStackNavigation = prefs[Keys.WRAP_STACK_NAVIGATION] ?: true,
             showSwipeHints = prefs[Keys.SHOW_SWIPE_HINTS] ?: true,
+            keepScreenOn = prefs[Keys.KEEP_SCREEN_ON] ?: true,
             leftPanelRatio = (prefs[Keys.LEFT_PANEL_RATIO] ?: 0.5f).coerceIn(0.28f, 0.72f),
         )
     }
@@ -76,6 +79,12 @@ class PreferencesRepository(private val context: Context) {
         context.headUnitDataStore.edit { prefs ->
             prefs[Keys.WRAP_STACK_NAVIGATION] = wrapStackNavigation
             prefs[Keys.SHOW_SWIPE_HINTS] = showSwipeHints
+        }
+    }
+
+    suspend fun saveKeepScreenOn(keepScreenOn: Boolean) {
+        context.headUnitDataStore.edit { prefs ->
+            prefs[Keys.KEEP_SCREEN_ON] = keepScreenOn
         }
     }
 

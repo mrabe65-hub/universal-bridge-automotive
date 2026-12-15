@@ -428,6 +428,7 @@ fun SettingsScreen(
     uiState: HeadUnitUiState,
     platformStyle: PlatformStyle,
     onToggleTheme: () -> Unit,
+    onToggleKeepScreenOn: () -> Unit,
     onToggleWrap: () -> Unit,
     onToggleSwipeHints: () -> Unit,
     onToggleAutoGpsLockout: () -> Unit,
@@ -542,6 +543,13 @@ fun SettingsScreen(
                         active = false,
                         accent = platformStyle.accent,
                         onClick = onToggleTheme,
+                    )
+                    SettingRow(
+                        label = "Keep Screen On",
+                        value = if (uiState.keepScreenOn) "Always ON" else "Auto Sleep",
+                        active = uiState.keepScreenOn,
+                        accent = platformStyle.accent,
+                        onClick = onToggleKeepScreenOn,
                     )
                     SettingRow(
                         label = "Panel Split ($leftPct% / $rightPct%)",

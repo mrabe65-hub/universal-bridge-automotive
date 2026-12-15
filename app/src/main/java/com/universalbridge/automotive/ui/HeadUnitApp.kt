@@ -1,10 +1,14 @@
 package com.universalbridge.automotive.ui
 
 import android.Manifest
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
+import android.view.WindowManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
@@ -42,6 +46,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -73,11 +78,25 @@ import kotlin.math.roundToInt
 @Composable
 fun HeadUnitApp(viewModel: HeadUnitViewModel = viewModel()) {
     val context = LocalContext.current
+    val view = LocalView.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val sessionState by viewModel.sessionState.collectAsStateWithLifecycle()
     val bridgeState by viewModel.bridgeState.collectAsStateWithLifecycle()
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val liveAlbumArt by viewModel.liveAlbumArt.collectAsStateWithLifecycle()
+
+    DisposableEffect(uiState.keepScreenOn, view, context) {
+        view.keepScreenOn = uiState.keepScreenOn
+        val window = context.findActivity()?.window
+        if (uiState.keepScreenOn) {
+            window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        } else {
+            window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
+        onDispose {
+            view.keepScreenOn = false
+        }
+    }
 
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
@@ -278,6 +297,7 @@ fun HeadUnitApp(viewModel: HeadUnitViewModel = viewModel()) {
                             uiState = uiState,
                             platformStyle = platformStyle,
                             onToggleTheme = { viewModel.toggleTheme() },
+                            onToggleKeepScreenOn = { viewModel.toggleKeepScreenOn() },
                             onToggleWrap = { viewModel.toggleWrapStackNavigation() },
                             onToggleSwipeHints = { viewModel.toggleShowSwipeHints() },
                             onToggleAutoGpsLockout = { viewModel.toggleAutoGpsSpeedLockout() },
@@ -560,4 +580,10 @@ private fun StandbyWorkspace(
             Button(onClick = onConnectIphone) { Text("Connect iPhone 16 Pro (iOS)") }
         }
     }
+}
+
+private tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
 }
