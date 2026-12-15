@@ -1,0 +1,294 @@
+package com.universalbridge.automotive.ui
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Button
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import com.universalbridge.automotive.core.fixtures.SampleDevices
+import com.universalbridge.automotive.core.model.PanelId
+import com.universalbridge.automotive.core.model.PlatformType
+import com.universalbridge.automotive.core.model.WidgetId
+import com.universalbridge.automotive.ui.components.AppsDrawerScreen
+import com.universalbridge.automotive.ui.components.BottomVehicleBar
+import com.universalbridge.automotive.ui.components.BridgeDevDrawer
+import com.universalbridge.automotive.ui.components.DualStackPanel
+import com.universalbridge.automotive.ui.components.LeftSideRail
+import com.universalbridge.automotive.ui.components.SettingsScreen
+import com.universalbridge.automotive.ui.components.VoiceAssistantOverlay
+import com.universalbridge.automotive.ui.theme.LocalAutomotivePalette
+import com.universalbridge.automotive.ui.theme.UniversalBridgeTheme
+import com.universalbridge.automotive.ui.theme.platformStyleFor
+import com.universalbridge.automotive.viewmodel.HeadUnitViewModel
+import com.universalbridge.automotive.viewmodel.WorkspaceMode
+
+@Composable
+fun HeadUnitApp(viewModel: HeadUnitViewModel = viewModel()) {
+    val sessionState by viewModel.sessionState.collectAsStateWithLifecycle()
+    val bridgeState by viewModel.bridgeState.collectAsStateWithLifecycle()
+    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+
+    UniversalBridgeTheme(displayTheme = sessionState.vehicle.displayTheme) {
+        val palette = LocalAutomotivePalette.current
+        val platformStyle = platformStyleFor(
+            platform = bridgeState.activeDetection?.platform,
+            isNight = palette.isNight,
+        )
+
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(palette.bg)
+                .safeDrawingPadding(),
+        ) {
+            Column(modifier = Modifier.fillMaxSize()) {
+                // Main Workspace: Left Side Rail + Two Equal Main Panels (or Apps / Settings / Standby)
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth(),
+                ) {
+                    LeftSideRail(
+                        bridgeState = bridgeState,
+                        sessionState = sessionState,
+                        uiState = uiState,
+                        platformStyle = platformStyle,
+                        onToggleApps = { viewModel.setWorkspaceMode(WorkspaceMode.APPS) },
+                        onFocusNav = { viewModel.focusWidget(WidgetId.NAV_MAP, PanelId.LEFT) },
+                        onFocusMedia = { viewModel.focusWidget(WidgetId.MEDIA_PLAYER, PanelId.RIGHT) },
+                        onOpenVoice = { viewModel.openVoiceOverlay() },
+                        onToggleDevDrawer = { viewModel.toggleDevDrawer() },
+                        onToggleSettings = { viewModel.setWorkspaceMode(WorkspaceMode.SETTINGS) },
+                    )
+
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxSize(),
+                    ) {
+                        when {
+                            bridgeState.activeModuleId == null -> StandbyWorkspace(
+                                onConnectPixel = { viewModel.connectDevice(SampleDevices.pixel9Pro) },
+                                onConnectIphone = { viewModel.connectDevice(SampleDevices.iphone16Pro) },
+                            )
+
+                            uiState.mode == WorkspaceMode.APPS && !sessionState.isMotionLocked -> AppsDrawerScreen(
+                                state = sessionState,
+                                platformStyle = platformStyle,
+                                onAddWidget = { panel, widget -> viewModel.addWidgetToPanel(panel, widget) },
+                                onClose = { viewModel.setWorkspaceMode(WorkspaceMode.SPLIT) },
+                            )
+
+                            uiState.mode == WorkspaceMode.SETTINGS -> SettingsScreen(
+                                state = sessionState,
+                                bridgeState = bridgeState,
+                                uiState = uiState,
+                                platformStyle = platformStyle,
+                                onToggleTheme = { viewModel.toggleTheme() },
+                                onToggleWrap = { viewModel.toggleWrapStackNavigation() },
+                                onToggleSwipeHints = { viewModel.toggleShowSwipeHints() },
+                                onToggleMotion = { viewModel.toggleMotionState() },
+                                onResetStacks = { viewModel.resetDefaultStacks() },
+                                onQuickConnect = { viewModel.connectDevice(it) },
+                                onClose = { viewModel.setWorkspaceMode(WorkspaceMode.SPLIT) },
+                            )
+
+                            else -> Column(modifier = Modifier.fillMaxSize()) {
+                                val detection = bridgeState.activeDetection
+                                if (detection?.platform == PlatformType.UNKNOWN) {
+                                    BannerStrip(
+                                        accent = Color(0xFFF59E0B),
+                                        text = if (detection.conflictDetected) {
+                                            "FallbackUniversalView: Conflicting signals rejected — onboard stacks active."
+                                        } else {
+                                            "FallbackUniversalView: Unverified BT/USB link — onboard stacks active."
+                                        },
+                                        actionLabel = "Inspect",
+                                        onAction = { viewModel.toggleDevDrawer() },
+                                    )
+                                }
+
+                                if (sessionState.isMotionLocked) {
+                                    BannerStrip(
+                                        accent = Color(0xFF38BDF8),
+                                        text = "Driving (${sessionState.navigation.speedMph} mph): Stack editing & app drawer locked per NHTSA guidelines.",
+                                        actionLabel = "Shift to P",
+                                        onAction = { viewModel.toggleMotionState() },
+                                    )
+                                }
+
+                                // Two Equally Sized Main Panels (50% / 50%)
+                                Row(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .fillMaxWidth()
+                                        .padding(12.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                ) {
+                                    listOf(PanelId.LEFT, PanelId.RIGHT).forEach { panelId ->
+                                        DualStackPanel(
+                                            panelId = panelId,
+                                            state = sessionState,
+                                            platformStyle = platformStyle,
+                                            isManaging = uiState.managingPanel == panelId,
+                                            showSwipeHints = uiState.showSwipeHints,
+                                            onSwipeUp = { viewModel.swipePanel(panelId, directionUp = true) },
+                                            onSwipeDown = { viewModel.swipePanel(panelId, directionUp = false) },
+                                            onJumpIndex = { idx -> viewModel.jumpPanelToIndex(panelId, idx) },
+                                            onToggleManage = { viewModel.toggleManagePanel(panelId) },
+                                            onAddWidget = { wid -> viewModel.addWidgetToPanel(panelId, wid) },
+                                            onRemoveWidget = { wid -> viewModel.removeWidgetFromPanel(panelId, wid) },
+                                            onReorderWidget = { wid, delta -> viewModel.reorderWidgetInPanel(panelId, wid, delta) },
+                                            onSelectRoute = { id, focus -> viewModel.selectRoute(id, focus) },
+                                            onTogglePlay = { viewModel.togglePlayback() },
+                                            onPrevTrack = { viewModel.previousTrack() },
+                                            onNextTrack = { viewModel.nextTrack() },
+                                            onSelectTrack = { idx -> viewModel.selectTrack(idx) },
+                                            onCallContact = { contact -> viewModel.startOrToggleCall(contact) },
+                                            onEndCall = { viewModel.endCall() },
+                                            onSendQuickReply = { msg -> viewModel.sendQuickReply(msg) },
+                                            onSetDriveMode = { mode -> viewModel.setDriveMode(mode) },
+                                            onAdjustDriverTemp = { d -> viewModel.adjustDriverTemp(d) },
+                                            onAdjustPassengerTemp = { d -> viewModel.adjustPassengerTemp(d) },
+                                            onSetFanLevel = { lvl -> viewModel.setFanLevel(lvl) },
+                                            onCycleSeatHeat = { viewModel.cycleSeatHeat() },
+                                            onToggleDefrost = { viewModel.toggleDefrost() },
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .fillMaxSize(),
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Persistent Bottom Vehicle Climate, Motion & Status Bar
+                BottomVehicleBar(
+                    state = sessionState,
+                    activeModuleId = bridgeState.activeModuleId,
+                    onAdjustDriverTemp = { viewModel.adjustDriverTemp(it) },
+                    onAdjustPassengerTemp = { viewModel.adjustPassengerTemp(it) },
+                    onToggleMotion = { viewModel.toggleMotionState() },
+                    onCycleFan = { viewModel.cycleFanLevel() },
+                    onToggleTheme = { viewModel.toggleTheme() },
+                    onOpenDevDrawer = { viewModel.toggleDevDrawer() },
+                )
+            }
+
+            if (uiState.voiceOverlayVisible) {
+                VoiceAssistantOverlay(
+                    assistantName = bridgeState.lastSnapshot?.assistantName ?: "Vehicle Voice",
+                    statusMessage = uiState.voiceStatusMessage,
+                    platform = bridgeState.activeDetection?.platform,
+                    onExecuteCommand = { viewModel.executeVoiceCommand(it) },
+                    onClose = { viewModel.closeVoiceOverlay() },
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(start = 92.dp, end = 24.dp, bottom = 68.dp)
+                        .fillMaxWidth(),
+                )
+            }
+
+            if (uiState.devDrawerVisible) {
+                BridgeDevDrawer(
+                    bridgeState = bridgeState,
+                    discoveredHardware = uiState.discoveredHardware,
+                    onConnectDevice = { viewModel.connectDevice(it) },
+                    onConnectCustom = { name, vid, proto -> viewModel.connectCustomDevice(name, vid, proto) },
+                    onDisconnect = { viewModel.disconnectDevice() },
+                    onRefreshHardware = { viewModel.refreshHardwareDevices() },
+                    onClearLogs = { viewModel.clearLogs() },
+                    onClose = { viewModel.closeDevDrawer() },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun BannerStrip(
+    accent: Color,
+    text: String,
+    actionLabel: String,
+    onAction: () -> Unit,
+) {
+    val palette = LocalAutomotivePalette.current
+    Surface(
+        color = accent.copy(alpha = 0.14f),
+        border = BorderStroke(1.dp, accent.copy(alpha = 0.38f)),
+        shape = RoundedCornerShape(12.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(start = 12.dp, end = 12.dp, top = 10.dp),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(text, color = palette.text, fontSize = 12.sp, modifier = Modifier.weight(1f))
+            Surface(
+                color = palette.surfaceAlt,
+                shape = RoundedCornerShape(8.dp),
+                modifier = Modifier.clickable(onClick = onAction),
+            ) {
+                Text(
+                    text = actionLabel,
+                    color = palette.text,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun StandbyWorkspace(
+    onConnectPixel: () -> Unit,
+    onConnectIphone: () -> Unit,
+) {
+    val palette = LocalAutomotivePalette.current
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(24.dp),
+        verticalArrangement = Arrangement.Center,
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Text("Universal Bridge Standby", color = palette.text, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+        Text(
+            text = "Attach a phone over USB or connect a simulated device to activate dual-panel widget stacks.",
+            color = palette.muted,
+            fontSize = 13.sp,
+            modifier = Modifier.padding(top = 6.dp, bottom = 18.dp),
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Button(onClick = onConnectPixel) { Text("Connect Pixel 9 Pro (Android)") }
+            Button(onClick = onConnectIphone) { Text("Connect iPhone 16 Pro (iOS)") }
+        }
+    }
+}

@@ -1,0 +1,471 @@
+package com.universalbridge.automotive.core.state
+
+import com.universalbridge.automotive.core.model.CommunicationsState
+import com.universalbridge.automotive.core.model.DisplayTheme
+import com.universalbridge.automotive.core.model.DriveMode
+import com.universalbridge.automotive.core.model.MediaState
+import com.universalbridge.automotive.core.model.MediaTrack
+import com.universalbridge.automotive.core.model.NavigationRoute
+import com.universalbridge.automotive.core.model.NavigationState
+import com.universalbridge.automotive.core.model.PanelId
+import com.universalbridge.automotive.core.model.PanelStackState
+import com.universalbridge.automotive.core.model.QuickMessage
+import com.universalbridge.automotive.core.model.TurnDirection
+import com.universalbridge.automotive.core.model.UnifiedSessionState
+import com.universalbridge.automotive.core.model.WidgetId
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlin.math.min
+
+/**
+ * Reactive session store that holds navigation, media, communications, cabin
+ * climate, and dual-panel widget stack state independently of the mounted
+ * platform view so hot-swapping devices preserves driving state seamlessly.
+ */
+class UnifiedSessionStore(
+    initialState: UnifiedSessionState = defaultState(),
+) {
+    private val _state = MutableStateFlow(initialState)
+    val state: StateFlow<UnifiedSessionState> = _state.asStateFlow()
+
+    val current: UnifiedSessionState
+        get() = _state.value
+
+    fun setSpeedMph(speedMph: Int): Int {
+        val clamped = speedMph.coerceIn(0, 130)
+        _state.update { it.copy(navigation = it.navigation.copy(speedMph = clamped)) }
+        return clamped
+    }
+
+    fun swipePanelStack(panelId: PanelId, directionUp: Boolean, wrap: Boolean = true): WidgetId {
+        var resultWidget = current.stackFor(panelId).activeWidget
+        _state.update { s ->
+            val stack = s.stackFor(panelId)
+            val len = stack.widgets.size
+            if (len <= 1) {
+                resultWidget = stack.widgets.first()
+                return@update s
+            }
+            val delta = if (directionUp) 1 else -1
+            val nextIdx = if (wrap) {
+                (stack.activeIndex + delta + len) % len
+            } else {
+                (stack.activeIndex + delta).coerceIn(0, len - 1)
+            }
+            val updatedStack = stack.copy(activeIndex = nextIdx)
+            resultWidget = updatedStack.activeWidget
+            s.withStack(panelId, updatedStack)
+        }
+        return resultWidget
+    }
+
+    fun jumpToStackIndex(panelId: PanelId, index: Int): Boolean {
+        val stack = current.stackFor(panelId)
+        if (index !in stack.widgets.indices || index == stack.activeIndex) return false
+        _state.update { it.withStack(panelId, stack.copy(activeIndex = index)) }
+        return true
+    }
+
+    /**
+     * Adds `widgetId` to `panelId` and activates it.
+     * - Structural changes are blocked while `isMotionLocked` (`speedMph > 0`).
+     * - Enforces cross-panel uniqueness: moves the widget from the opposite panel
+     *   unless doing so would empty the opposite panel.
+     */
+    fun addWidgetToStack(panelId: PanelId, widgetId: WidgetId): Boolean {
+        val snapshot = current
+        val targetStack = snapshot.stackFor(panelId)
+        val existingIdx = targetStack.widgets.indexOf(widgetId)
+        if (existingIdx != -1) {
+            if (targetStack.activeIndex != existingIdx) {
+                _state.update { it.withStack(panelId, targetStack.copy(activeIndex = existingIdx)) }
+            }
+            return false
+        }
+
+        if (snapshot.isMotionLocked) return false
+
+        val otherPanel = otherPanelOf(panelId)
+        val otherStack = snapshot.stackFor(otherPanel)
+        val otherIdx = otherStack.widgets.indexOf(widgetId)
+
+        var updatedOther = otherStack
+        if (otherIdx != -1) {
+            if (otherStack.widgets.size <= 1) return false
+            val remaining = otherStack.widgets.toMutableList().apply { removeAt(otherIdx) }
+            val adjustedOtherIndex = if (otherIdx < otherStack.activeIndex) {
+                otherStack.activeIndex - 1
+            } else {
+                min(otherStack.activeIndex, remaining.lastIndex)
+            }
+            updatedOther = PanelStackState(remaining, adjustedOtherIndex)
+        }
+
+        val updatedTargetWidgets = targetStack.widgets + widgetId
+        val updatedTarget = PanelStackState(
+            widgets = updatedTargetWidgets,
+            activeIndex = updatedTargetWidgets.lastIndex,
+        )
+
+        _state.update {
+            it.withStack(otherPanel, updatedOther).withStack(panelId, updatedTarget)
+        }
+        return true
+    }
+
+    fun removeWidgetFromStack(panelId: PanelId, widgetId: WidgetId): Boolean {
+        val snapshot = current
+        if (snapshot.isMotionLocked) return false
+        val stack = snapshot.stackFor(panelId)
+        if (stack.widgets.size <= 1) return false
+        val idx = stack.widgets.indexOf(widgetId)
+        if (idx == -1) return false
+
+        val remaining = stack.widgets.toMutableList().apply { removeAt(idx) }
+        val nextIndex = if (idx < stack.activeIndex) {
+            stack.activeIndex - 1
+        } else {
+            min(stack.activeIndex, remaining.lastIndex)
+        }
+
+        _state.update { it.withStack(panelId, PanelStackState(remaining, nextIndex)) }
+        return true
+    }
+
+    fun reorderWidgetInStack(panelId: PanelId, widgetId: WidgetId, delta: Int): Boolean {
+        val snapshot = current
+        if (snapshot.isMotionLocked) return false
+        val stack = snapshot.stackFor(panelId)
+        val idx = stack.widgets.indexOf(widgetId)
+        val target = idx + delta
+        if (idx == -1 || target !in stack.widgets.indices) return false
+
+        val activeWidget = stack.activeWidget
+        val reordered = stack.widgets.toMutableList().apply {
+            val item = removeAt(idx)
+            add(target, item)
+        }
+        val nextActiveIdx = reordered.indexOf(activeWidget).coerceAtLeast(0)
+        _state.update { it.withStack(panelId, PanelStackState(reordered, nextActiveIdx)) }
+        return true
+    }
+
+    fun focusWidget(widgetId: WidgetId, preferredPanel: PanelId = PanelId.LEFT): PanelId? {
+        for (panel in listOf(PanelId.LEFT, PanelId.RIGHT)) {
+            val stack = current.stackFor(panel)
+            val idx = stack.widgets.indexOf(widgetId)
+            if (idx != -1) {
+                if (stack.activeIndex != idx) {
+                    _state.update { it.withStack(panel, stack.copy(activeIndex = idx)) }
+                }
+                return panel
+            }
+        }
+        return if (addWidgetToStack(preferredPanel, widgetId)) preferredPanel else null
+    }
+
+    fun resetPanelStacks(): Boolean {
+        if (current.isMotionLocked) return false
+        _state.update {
+            it.copy(
+                leftStack = defaultLeftStack(),
+                rightStack = defaultRightStack(),
+            )
+        }
+        return true
+    }
+
+    fun restorePersistedPreferences(
+        leftWidgets: List<WidgetId>?,
+        leftActiveIndex: Int,
+        rightWidgets: List<WidgetId>?,
+        rightActiveIndex: Int,
+        displayTheme: DisplayTheme?,
+    ) {
+        _state.update { s ->
+            val sanitizedLeft = leftWidgets?.distinct()?.takeIf { it.isNotEmpty() } ?: s.leftStack.widgets
+            val sanitizedRight = rightWidgets
+                ?.distinct()
+                ?.filterNot { it in sanitizedLeft }
+                ?.takeIf { it.isNotEmpty() }
+                ?: s.rightStack.widgets.filterNot { it in sanitizedLeft }.ifEmpty { defaultRightStack().widgets }
+
+            s.copy(
+                leftStack = PanelStackState(
+                    widgets = sanitizedLeft,
+                    activeIndex = leftActiveIndex.coerceIn(0, sanitizedLeft.lastIndex),
+                ),
+                rightStack = PanelStackState(
+                    widgets = sanitizedRight,
+                    activeIndex = rightActiveIndex.coerceIn(0, sanitizedRight.lastIndex),
+                ),
+                vehicle = if (displayTheme != null) s.vehicle.copy(displayTheme = displayTheme) else s.vehicle,
+            )
+        }
+    }
+
+    fun togglePlayback(): Boolean {
+        var playing = false
+        _state.update {
+            playing = !it.media.isPlaying
+            it.copy(media = it.media.copy(isPlaying = playing))
+        }
+        return playing
+    }
+
+    fun nextTrack() {
+        _state.update {
+            val nextIdx = (it.media.currentTrackIndex + 1) % it.media.tracks.size
+            it.copy(media = it.media.copy(currentTrackIndex = nextIdx, elapsedSec = 0, isPlaying = true))
+        }
+    }
+
+    fun previousTrack() {
+        _state.update {
+            val count = it.media.tracks.size
+            val prevIdx = (it.media.currentTrackIndex - 1 + count) % count
+            it.copy(media = it.media.copy(currentTrackIndex = prevIdx, elapsedSec = 0, isPlaying = true))
+        }
+    }
+
+    fun selectTrack(index: Int): Boolean {
+        if (index !in current.media.tracks.indices) return false
+        _state.update {
+            it.copy(media = it.media.copy(currentTrackIndex = index, elapsedSec = 0, isPlaying = true))
+        }
+        return true
+    }
+
+    fun advanceMediaSecond(): Boolean {
+        val m = current.media
+        if (!m.isPlaying) return false
+        val nextSec = m.elapsedSec + 1
+        return if (nextSec >= m.currentTrack.durationSec) {
+            nextTrack()
+            true
+        } else {
+            _state.update { it.copy(media = it.media.copy(elapsedSec = nextSec)) }
+            false
+        }
+    }
+
+    fun selectRoute(routeId: String): Boolean {
+        if (current.navigation.routes.none { it.id == routeId }) return false
+        _state.update {
+            it.copy(navigation = it.navigation.copy(activeRouteId = routeId, isNavigating = true))
+        }
+        return true
+    }
+
+    fun adjustDriverTemp(delta: Int): Int {
+        var result = 70
+        _state.update {
+            result = (it.vehicle.driverTempF + delta).coerceIn(60, 82)
+            it.copy(vehicle = it.vehicle.copy(driverTempF = result))
+        }
+        return result
+    }
+
+    fun adjustPassengerTemp(delta: Int): Int {
+        var result = 72
+        _state.update {
+            result = (it.vehicle.passengerTempF + delta).coerceIn(60, 82)
+            it.copy(vehicle = it.vehicle.copy(passengerTempF = result))
+        }
+        return result
+    }
+
+    fun setFanLevel(level: Int): Int {
+        val clamped = level.coerceIn(1, 5)
+        _state.update { it.copy(vehicle = it.vehicle.copy(fanLevel = clamped)) }
+        return clamped
+    }
+
+    fun cycleSeatHeat(): Int {
+        var next = 0
+        _state.update {
+            next = (it.vehicle.driverSeatHeat + 1) % 4
+            it.copy(vehicle = it.vehicle.copy(driverSeatHeat = next))
+        }
+        return next
+    }
+
+    fun toggleDefrost(): Boolean {
+        var next = false
+        _state.update {
+            next = !it.vehicle.defrostOn
+            it.copy(vehicle = it.vehicle.copy(defrostOn = next))
+        }
+        return next
+    }
+
+    fun setDriveMode(mode: DriveMode) {
+        _state.update { it.copy(vehicle = it.vehicle.copy(driveMode = mode)) }
+    }
+
+    fun setDisplayTheme(theme: DisplayTheme) {
+        _state.update { it.copy(vehicle = it.vehicle.copy(displayTheme = theme)) }
+    }
+
+    fun startOrToggleCall(contactName: String) {
+        _state.update {
+            if (it.communications.activeCallContact == contactName) {
+                it.copy(communications = it.communications.copy(activeCallContact = null, callDurationSec = 0))
+            } else {
+                it.copy(communications = it.communications.copy(activeCallContact = contactName, callDurationSec = 1))
+            }
+        }
+    }
+
+    fun endCall() {
+        _state.update {
+            it.copy(communications = it.communications.copy(activeCallContact = null, callDurationSec = 0))
+        }
+    }
+
+    fun advanceCallSecond() {
+        if (current.communications.activeCallContact == null) return
+        _state.update {
+            it.copy(communications = it.communications.copy(callDurationSec = it.communications.callDurationSec + 1))
+        }
+    }
+
+    fun sendQuickReply(reply: String) {
+        _state.update {
+            it.copy(communications = it.communications.copy(lastMessageReply = reply))
+        }
+    }
+
+    fun triggerVoiceCommand(prompt: String, assistantName: String) {
+        _state.update {
+            it.copy(
+                assistant = it.assistant.copy(
+                    active = true,
+                    lastPrompt = prompt,
+                    lastResponse = "$assistantName: Executing \"$prompt\" via unified vehicle bridge.",
+                ),
+            )
+        }
+    }
+
+    private fun otherPanelOf(panelId: PanelId): PanelId =
+        if (panelId == PanelId.LEFT) PanelId.RIGHT else PanelId.LEFT
+
+    private fun UnifiedSessionState.withStack(panelId: PanelId, stack: PanelStackState): UnifiedSessionState =
+        if (panelId == PanelId.LEFT) copy(leftStack = stack) else copy(rightStack = stack)
+
+    companion object {
+        fun defaultLeftStack() = PanelStackState(
+            widgets = listOf(WidgetId.NAV_MAP, WidgetId.EV_TELEMETRY, WidgetId.WEATHER_ROAD),
+            activeIndex = 0,
+        )
+
+        fun defaultRightStack() = PanelStackState(
+            widgets = listOf(WidgetId.MEDIA_PLAYER, WidgetId.COMMS_HUB, WidgetId.CALENDAR_AGENDA),
+            activeIndex = 0,
+        )
+
+        fun defaultState(): UnifiedSessionState = UnifiedSessionState(
+            navigation = NavigationState(
+                activeRouteId = "golden-gate",
+                isNavigating = true,
+                speedMph = 0,
+                routes = listOf(
+                    NavigationRoute(
+                        id = "golden-gate",
+                        shortName = "Marin Headlands",
+                        destination = "Marin Headlands Overlook",
+                        subtitle = "US-101 N · Fast route",
+                        nextTurn = "Keep right toward Conzelman Rd",
+                        turnDirection = TurnDirection.RIGHT,
+                        distanceToTurn = "0.6 mi",
+                        remainingDistance = "4.8 mi",
+                        etaMinutes = 11,
+                        arrivalTime = "8:35 AM",
+                    ),
+                    NavigationRoute(
+                        id = "ferry-building",
+                        shortName = "Ferry Building",
+                        destination = "Ferry Building Marketplace",
+                        subtitle = "The Embarcadero · Light traffic",
+                        nextTurn = "Turn left onto Howard St",
+                        turnDirection = TurnDirection.LEFT,
+                        distanceToTurn = "0.3 mi",
+                        remainingDistance = "2.4 mi",
+                        etaMinutes = 8,
+                        arrivalTime = "8:32 AM",
+                    ),
+                    NavigationRoute(
+                        id = "supercharger",
+                        shortName = "EV Fast Charge",
+                        destination = "Harbor EV Fast Charge Hub",
+                        subtitle = "6 / 8 stalls open · 250 kW",
+                        nextTurn = "Merge onto I-280 South",
+                        turnDirection = TurnDirection.MERGE,
+                        distanceToTurn = "1.1 mi",
+                        remainingDistance = "6.2 mi",
+                        etaMinutes = 14,
+                        arrivalTime = "8:38 AM",
+                    ),
+                ),
+            ),
+            media = MediaState(
+                currentTrackIndex = 0,
+                isPlaying = true,
+                elapsedSec = 74,
+                tracks = listOf(
+                    MediaTrack(
+                        id = "t1",
+                        title = "Pacific Coast Highway",
+                        artist = "Kavinsky & Midnight Drive",
+                        album = "Coastal Telemetry",
+                        durationSec = 238,
+                        primaryColorHex = 0xFF0284C7,
+                        secondaryColorHex = 0xFF0F172A,
+                        accentColorHex = 0xFF38BDF8,
+                    ),
+                    MediaTrack(
+                        id = "t2",
+                        title = "Solaris Morning",
+                        artist = "Tycho",
+                        album = "Awake Sessions",
+                        durationSec = 264,
+                        primaryColorHex = 0xFF059669,
+                        secondaryColorHex = 0xFF064E3B,
+                        accentColorHex = 0xFF34D399,
+                    ),
+                    MediaTrack(
+                        id = "t3",
+                        title = "Amber Horizon",
+                        artist = "Khruangbin",
+                        album = "Highway Echoes",
+                        durationSec = 215,
+                        primaryColorHex = 0xFFD97706,
+                        secondaryColorHex = 0xFF451A03,
+                        accentColorHex = 0xFFFBBF24,
+                    ),
+                ),
+            ),
+            communications = CommunicationsState(
+                messages = listOf(
+                    QuickMessage(
+                        id = "m1",
+                        sender = "Maya Chen",
+                        preview = "Coffee is ready at the overlook — see you in 10!",
+                        timestamp = "2m ago",
+                    ),
+                    QuickMessage(
+                        id = "m2",
+                        sender = "Alex Rivera",
+                        preview = "Share live ETA once you cross the bridge.",
+                        timestamp = "9m ago",
+                    ),
+                ),
+            ),
+            leftStack = defaultLeftStack(),
+            rightStack = defaultRightStack(),
+        )
+    }
+}

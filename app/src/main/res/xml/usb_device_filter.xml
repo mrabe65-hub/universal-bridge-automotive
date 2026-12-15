@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Apple Inc. (0x05AC = 1452) -->
+    <usb-device vendor-id="1452" />
+    <!-- Google (0x18D1 = 6353) -->
+    <usb-device vendor-id="6353" />
+    <!-- Samsung (0x04E8 = 1256) -->
+    <usb-device vendor-id="1256" />
+    <!-- OnePlus (0x2A70 = 10864) -->
+    <usb-device vendor-id="10864" />
+    <!-- Motorola (0x22B8 = 8888) -->
+    <usb-device vendor-id="8888" />
+    <!-- Xiaomi (0x2717 = 10007) -->
+    <usb-device vendor-id="10007" />
+</resources>
