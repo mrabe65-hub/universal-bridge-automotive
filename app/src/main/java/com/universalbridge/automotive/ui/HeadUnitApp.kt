@@ -1,5 +1,12 @@
 package com.universalbridge.automotive.ui
 
+import android.Manifest
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.provider.Settings
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -16,13 +23,19 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.universalbridge.automotive.core.fixtures.SampleDevices
@@ -39,14 +52,114 @@ import com.universalbridge.automotive.ui.components.VoiceAssistantOverlay
 import com.universalbridge.automotive.ui.theme.LocalAutomotivePalette
 import com.universalbridge.automotive.ui.theme.UniversalBridgeTheme
 import com.universalbridge.automotive.ui.theme.platformStyleFor
+import com.universalbridge.automotive.ui.widgets.WidgetActionCallbacks
 import com.universalbridge.automotive.viewmodel.HeadUnitViewModel
 import com.universalbridge.automotive.viewmodel.WorkspaceMode
 
 @Composable
 fun HeadUnitApp(viewModel: HeadUnitViewModel = viewModel()) {
+    val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     val sessionState by viewModel.sessionState.collectAsStateWithLifecycle()
     val bridgeState by viewModel.bridgeState.collectAsStateWithLifecycle()
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val liveAlbumArt by viewModel.liveAlbumArt.collectAsStateWithLifecycle()
+
+    // Re-check permissions & Notification Access whenever user returns from Android Settings
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                viewModel.refreshPermissionsAndLiveFeeds()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    val permissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions(),
+    ) {
+        viewModel.refreshPermissionsAndLiveFeeds()
+    }
+
+    val requestLocation = {
+        permissionLauncher.launch(
+            arrayOf(
+                Manifest.permission.ACCESS_FINE_LOCATION,
+                Manifest.permission.ACCESS_COARSE_LOCATION,
+            ),
+        )
+    }
+
+    val requestCalendar = {
+        permissionLauncher.launch(arrayOf(Manifest.permission.READ_CALENDAR))
+    }
+
+    val requestBluetooth = {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            permissionLauncher.launch(arrayOf(Manifest.permission.BLUETOOTH_CONNECT))
+        } else {
+            viewModel.refreshPermissionsAndLiveFeeds()
+        }
+    }
+
+    val openNotificationAccess = {
+        runCatching {
+            val intent = Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(intent)
+        }
+        Unit
+    }
+
+    val openDialer = {
+        runCatching {
+            val intent = Intent(Intent.ACTION_DIAL).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(intent)
+        }
+        Unit
+    }
+
+    val openExternalNavigation: (String) -> Unit = { destination ->
+        runCatching {
+            val uri = Uri.parse("geo:0,0?q=${Uri.encode(destination)}")
+            val intent = Intent(Intent.ACTION_VIEW, uri).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(intent)
+        }
+    }
+
+    val widgetCallbacks = remember(viewModel) {
+        WidgetActionCallbacks(
+            onSelectRoute = { id, focus -> viewModel.selectRoute(id, focus) },
+            onRouteAgendaItem = { item -> viewModel.routeToAgendaItem(item) },
+            onClearLiveRoute = { viewModel.clearLiveRoute() },
+            onOpenExternalNavigation = openExternalNavigation,
+            onTogglePlay = { viewModel.togglePlayback() },
+            onPrevTrack = { viewModel.previousTrack() },
+            onNextTrack = { viewModel.nextTrack() },
+            onSelectTrack = { idx -> viewModel.selectTrack(idx) },
+            onCallContact = { contact -> viewModel.startOrToggleCall(contact) },
+            onOpenDialer = openDialer,
+            onEndCall = { viewModel.endCall() },
+            onSendQuickReply = { reply, key -> viewModel.sendQuickReply(reply, key) },
+            onSetDriveMode = { mode -> viewModel.setDriveMode(mode) },
+            onAdjustDriverTemp = { d -> viewModel.adjustDriverTemp(d) },
+            onAdjustPassengerTemp = { d -> viewModel.adjustPassengerTemp(d) },
+            onSetFanLevel = { lvl -> viewModel.setFanLevel(lvl) },
+            onCycleSeatHeat = { viewModel.cycleSeatHeat() },
+            onToggleDefrost = { viewModel.toggleDefrost() },
+            onRefreshWeather = { viewModel.refreshLiveWeatherNow() },
+            onRefreshCalendar = { viewModel.refreshLiveCalendar() },
+            onRequestLocationPermission = requestLocation,
+            onRequestCalendarPermission = requestCalendar,
+            onOpenNotificationAccess = openNotificationAccess,
+        )
+    }
 
     UniversalBridgeTheme(displayTheme = sessionState.vehicle.displayTheme) {
         val palette = LocalAutomotivePalette.current
@@ -62,7 +175,6 @@ fun HeadUnitApp(viewModel: HeadUnitViewModel = viewModel()) {
                 .safeDrawingPadding(),
         ) {
             Column(modifier = Modifier.fillMaxSize()) {
-                // Main Workspace: Left Side Rail + Two Equal Main Panels (or Apps / Settings / Standby)
                 Row(
                     modifier = Modifier
                         .weight(1f)
@@ -107,9 +219,14 @@ fun HeadUnitApp(viewModel: HeadUnitViewModel = viewModel()) {
                                 onToggleTheme = { viewModel.toggleTheme() },
                                 onToggleWrap = { viewModel.toggleWrapStackNavigation() },
                                 onToggleSwipeHints = { viewModel.toggleShowSwipeHints() },
+                                onToggleAutoGpsLockout = { viewModel.toggleAutoGpsSpeedLockout() },
                                 onToggleMotion = { viewModel.toggleMotionState() },
                                 onResetStacks = { viewModel.resetDefaultStacks() },
                                 onQuickConnect = { viewModel.connectDevice(it) },
+                                onRequestLocationPermission = requestLocation,
+                                onRequestCalendarPermission = requestCalendar,
+                                onRequestBluetoothPermission = requestBluetooth,
+                                onOpenNotificationAccess = openNotificationAccess,
                                 onClose = { viewModel.setWorkspaceMode(WorkspaceMode.SPLIT) },
                             )
 
@@ -137,7 +254,6 @@ fun HeadUnitApp(viewModel: HeadUnitViewModel = viewModel()) {
                                     )
                                 }
 
-                                // Two Equally Sized Main Panels (50% / 50%)
                                 Row(
                                     modifier = Modifier
                                         .weight(1f)
@@ -149,6 +265,8 @@ fun HeadUnitApp(viewModel: HeadUnitViewModel = viewModel()) {
                                         DualStackPanel(
                                             panelId = panelId,
                                             state = sessionState,
+                                            uiState = uiState,
+                                            liveAlbumArt = liveAlbumArt,
                                             platformStyle = platformStyle,
                                             isManaging = uiState.managingPanel == panelId,
                                             showSwipeHints = uiState.showSwipeHints,
@@ -159,20 +277,7 @@ fun HeadUnitApp(viewModel: HeadUnitViewModel = viewModel()) {
                                             onAddWidget = { wid -> viewModel.addWidgetToPanel(panelId, wid) },
                                             onRemoveWidget = { wid -> viewModel.removeWidgetFromPanel(panelId, wid) },
                                             onReorderWidget = { wid, delta -> viewModel.reorderWidgetInPanel(panelId, wid, delta) },
-                                            onSelectRoute = { id, focus -> viewModel.selectRoute(id, focus) },
-                                            onTogglePlay = { viewModel.togglePlayback() },
-                                            onPrevTrack = { viewModel.previousTrack() },
-                                            onNextTrack = { viewModel.nextTrack() },
-                                            onSelectTrack = { idx -> viewModel.selectTrack(idx) },
-                                            onCallContact = { contact -> viewModel.startOrToggleCall(contact) },
-                                            onEndCall = { viewModel.endCall() },
-                                            onSendQuickReply = { msg -> viewModel.sendQuickReply(msg) },
-                                            onSetDriveMode = { mode -> viewModel.setDriveMode(mode) },
-                                            onAdjustDriverTemp = { d -> viewModel.adjustDriverTemp(d) },
-                                            onAdjustPassengerTemp = { d -> viewModel.adjustPassengerTemp(d) },
-                                            onSetFanLevel = { lvl -> viewModel.setFanLevel(lvl) },
-                                            onCycleSeatHeat = { viewModel.cycleSeatHeat() },
-                                            onToggleDefrost = { viewModel.toggleDefrost() },
+                                            widgetCallbacks = widgetCallbacks,
                                             modifier = Modifier
                                                 .weight(1f)
                                                 .fillMaxSize(),
@@ -184,7 +289,6 @@ fun HeadUnitApp(viewModel: HeadUnitViewModel = viewModel()) {
                     }
                 }
 
-                // Persistent Bottom Vehicle Climate, Motion & Status Bar
                 BottomVehicleBar(
                     state = sessionState,
                     activeModuleId = bridgeState.activeModuleId,

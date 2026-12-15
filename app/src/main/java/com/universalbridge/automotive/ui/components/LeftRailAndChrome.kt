@@ -106,7 +106,7 @@ fun LeftSideRail(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.SpaceBetween,
         ) {
-            // Top Status Cluster
+            // Top Live Status Cluster (Real Device Clock, Network, Battery)
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(3.dp),
@@ -124,17 +124,17 @@ fun LeftSideRail(
                     Icon(
                         Icons.Rounded.SignalCellularAlt,
                         contentDescription = null,
-                        tint = palette.muted,
+                        tint = if (uiState.deviceTelemetry.signalBars > 0) palette.muted else Color(0xFFF59E0B),
                         modifier = Modifier.size(13.dp),
                     )
                     Text(
-                        text = if (device != null) (if (isIos) "5G" else "LTE") else "--",
+                        text = uiState.deviceTelemetry.networkLabel,
                         color = palette.muted,
                         fontSize = 12.sp,
                     )
                 }
                 Text(
-                    text = if (device != null) "${device.batteryLevel}%" else "--",
+                    text = "${uiState.deviceTelemetry.batteryPercent}%",
                     color = palette.muted,
                     fontSize = 12.sp,
                     fontFamily = FontFamily.Monospace,
@@ -515,9 +515,14 @@ fun SettingsScreen(
     onToggleTheme: () -> Unit,
     onToggleWrap: () -> Unit,
     onToggleSwipeHints: () -> Unit,
+    onToggleAutoGpsLockout: () -> Unit,
     onToggleMotion: () -> Unit,
     onResetStacks: () -> Unit,
     onQuickConnect: (ConnectedDeviceDescriptor) -> Unit,
+    onRequestLocationPermission: () -> Unit,
+    onRequestCalendarPermission: () -> Unit,
+    onRequestBluetoothPermission: () -> Unit,
+    onOpenNotificationAccess: () -> Unit,
     onClose: () -> Unit,
 ) {
     val palette = LocalAutomotivePalette.current
@@ -537,9 +542,55 @@ fun SettingsScreen(
         ) {
             Column {
                 Text("Universal Bridge Settings", color = palette.text, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
-                Text("Display theme, swipe behavior, saved stacks & NHTSA motion safety.", color = palette.muted, fontSize = 12.sp)
+                Text("Live data permissions, display theme, swipe behavior & NHTSA motion safety.", color = palette.muted, fontSize = 12.sp)
             }
             BarChip("Back to Dual Panels", onClick = onClose)
+        }
+
+        // Live Data Permissions Card
+        Surface(
+            color = palette.surface,
+            shape = RoundedCornerShape(16.dp),
+            border = BorderStroke(1.dp, palette.border),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("LIVE REAL-DATA PERMISSIONS", color = palette.muted, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        SettingRow(
+                            label = "GPS Location & Weather",
+                            value = if (uiState.hasLocationPermission) "Live ON" else "Grant GPS",
+                            active = uiState.hasLocationPermission,
+                            accent = Color(0xFF1E8E3E),
+                            onClick = onRequestLocationPermission,
+                        )
+                        SettingRow(
+                            label = "Device Calendar Agenda",
+                            value = if (uiState.hasCalendarPermission) "Live ON" else "Grant Calendar",
+                            active = uiState.hasCalendarPermission,
+                            accent = Color(0xFF1E8E3E),
+                            onClick = onRequestCalendarPermission,
+                        )
+                    }
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        SettingRow(
+                            label = "Now Playing & Messages",
+                            value = if (uiState.hasNotificationAccess) "Live ON" else "Enable Access",
+                            active = uiState.hasNotificationAccess,
+                            accent = Color(0xFF1E8E3E),
+                            onClick = onOpenNotificationAccess,
+                        )
+                        SettingRow(
+                            label = "Bluetooth Discovery",
+                            value = if (uiState.hasBluetoothPermission) "Live ON" else "Grant BT",
+                            active = uiState.hasBluetoothPermission,
+                            accent = Color(0xFF1E8E3E),
+                            onClick = onRequestBluetoothPermission,
+                        )
+                    }
+                }
+            }
         }
 
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -549,7 +600,7 @@ fun SettingsScreen(
                 border = BorderStroke(1.dp, palette.border),
                 modifier = Modifier.weight(1f),
             ) {
-                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text("DISPLAY & SWIPE CONTROLS", color = palette.muted, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                     SettingRow(
                         label = "Head-Unit Theme",
@@ -571,6 +622,13 @@ fun SettingsScreen(
                         active = uiState.showSwipeHints,
                         accent = platformStyle.secondary,
                         onClick = onToggleSwipeHints,
+                    )
+                    SettingRow(
+                        label = "Auto GPS Speed Lockout",
+                        value = if (uiState.autoGpsSpeedLockout) "GPS Auto" else "Manual P/D",
+                        active = uiState.autoGpsSpeedLockout,
+                        accent = platformStyle.accent,
+                        onClick = onToggleAutoGpsLockout,
                     )
                 }
             }

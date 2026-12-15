@@ -1,8 +1,10 @@
 package com.universalbridge.automotive.core.state
 
+import com.universalbridge.automotive.core.model.CalendarAgendaItem
 import com.universalbridge.automotive.core.model.CommunicationsState
 import com.universalbridge.automotive.core.model.DisplayTheme
 import com.universalbridge.automotive.core.model.DriveMode
+import com.universalbridge.automotive.core.model.GeoPointData
 import com.universalbridge.automotive.core.model.MediaState
 import com.universalbridge.automotive.core.model.MediaTrack
 import com.universalbridge.automotive.core.model.NavigationRoute
@@ -12,6 +14,7 @@ import com.universalbridge.automotive.core.model.PanelStackState
 import com.universalbridge.automotive.core.model.QuickMessage
 import com.universalbridge.automotive.core.model.TurnDirection
 import com.universalbridge.automotive.core.model.UnifiedSessionState
+import com.universalbridge.automotive.core.model.WeatherState
 import com.universalbridge.automotive.core.model.WidgetId
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -350,6 +353,90 @@ class UnifiedSessionStore(
         }
     }
 
+    fun updateLiveGps(
+        latitude: Double,
+        longitude: Double,
+        speedMph: Int,
+        bearingDeg: Float,
+        locationLabel: String? = null,
+        applySpeedToMotionLock: Boolean = true,
+    ) {
+        _state.update { s ->
+            val clampedSpeed = speedMph.coerceIn(0, 130)
+            s.copy(
+                navigation = s.navigation.copy(
+                    gpsActive = true,
+                    latitude = latitude,
+                    longitude = longitude,
+                    bearingDeg = bearingDeg,
+                    locationLabel = locationLabel ?: s.navigation.locationLabel,
+                    speedMph = if (applySpeedToMotionLock) clampedSpeed else s.navigation.speedMph,
+                ),
+            )
+        }
+    }
+
+    fun updateLiveRoute(
+        destinationName: String?,
+        summary: String?,
+        points: List<GeoPointData>,
+    ) {
+        _state.update { s ->
+            s.copy(
+                navigation = s.navigation.copy(
+                    liveDestinationName = destinationName,
+                    liveDestinationSummary = summary,
+                    liveRoutePoints = points,
+                ),
+            )
+        }
+    }
+
+    fun updateLiveWeather(weather: WeatherState) {
+        _state.update { it.copy(weather = weather) }
+    }
+
+    fun updateCalendarEvents(events: List<CalendarAgendaItem>, isLive: Boolean) {
+        _state.update { it.copy(calendarEvents = events, calendarIsLive = isLive) }
+    }
+
+    fun updateLiveMediaSession(
+        isLive: Boolean,
+        appName: String? = null,
+        title: String? = null,
+        artist: String? = null,
+        album: String? = null,
+        durationSec: Int = 0,
+        elapsedSec: Int = 0,
+        isPlaying: Boolean = false,
+    ) {
+        _state.update { s ->
+            s.copy(
+                media = s.media.copy(
+                    isLiveSession = isLive,
+                    liveAppName = appName,
+                    liveTitle = title,
+                    liveArtist = artist,
+                    liveAlbum = album,
+                    liveDurationSec = durationSec.coerceAtLeast(0),
+                    liveElapsedSec = elapsedSec.coerceAtLeast(0),
+                    liveIsPlaying = isPlaying,
+                ),
+            )
+        }
+    }
+
+    fun updateLiveMessages(messages: List<QuickMessage>, isLive: Boolean) {
+        _state.update { s ->
+            s.copy(
+                communications = s.communications.copy(
+                    messages = if (isLive) messages else defaultMessages(),
+                    messagesAreLive = isLive,
+                ),
+            )
+        }
+    }
+
     private fun otherPanelOf(panelId: PanelId): PanelId =
         if (panelId == PanelId.LEFT) PanelId.RIGHT else PanelId.LEFT
 
@@ -449,23 +536,33 @@ class UnifiedSessionStore(
                 ),
             ),
             communications = CommunicationsState(
-                messages = listOf(
-                    QuickMessage(
-                        id = "m1",
-                        sender = "Maya Chen",
-                        preview = "Coffee is ready at the overlook — see you in 10!",
-                        timestamp = "2m ago",
-                    ),
-                    QuickMessage(
-                        id = "m2",
-                        sender = "Alex Rivera",
-                        preview = "Share live ETA once you cross the bridge.",
-                        timestamp = "9m ago",
-                    ),
-                ),
+                messages = defaultMessages(),
             ),
+            calendarEvents = defaultCalendarEvents(),
+            calendarIsLive = false,
             leftStack = defaultLeftStack(),
             rightStack = defaultRightStack(),
+        )
+
+        fun defaultMessages(): List<QuickMessage> = listOf(
+            QuickMessage(
+                id = "m1",
+                sender = "Maya Chen",
+                preview = "Coffee is ready at the overlook — see you in 10!",
+                timestamp = "2m ago",
+            ),
+            QuickMessage(
+                id = "m2",
+                sender = "Alex Rivera",
+                preview = "Share live ETA once you cross the bridge.",
+                timestamp = "9m ago",
+            ),
+        )
+
+        fun defaultCalendarEvents(): List<CalendarAgendaItem> = listOf(
+            CalendarAgendaItem("ev1", "9:00 AM", "Design Review", "Ferry Building", routeId = "ferry-building"),
+            CalendarAgendaItem("ev2", "11:30 AM", "Fast Charge Stop", "Harbor EV Hub", routeId = "supercharger"),
+            CalendarAgendaItem("ev3", "1:15 PM", "Coffee w/ Maya", "Marin Headlands", routeId = "golden-gate"),
         )
     }
 }

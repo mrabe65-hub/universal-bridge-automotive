@@ -1,12 +1,18 @@
 package com.universalbridge.automotive.viewmodel
 
+import android.Manifest
 import android.app.Application
 import android.content.BroadcastReceiver
+import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.os.Build
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.universalbridge.automotive.core.bridge.BridgeManager
 import com.universalbridge.automotive.core.bridge.BridgeRuntimeState
 import com.universalbridge.automotive.core.fixtures.SampleDevices
+import com.universalbridge.automotive.core.model.CalendarAgendaItem
 import com.universalbridge.automotive.core.model.ConnectedDeviceDescriptor
 import com.universalbridge.automotive.core.model.ConnectionTransport
 import com.universalbridge.automotive.core.model.DeviceCapabilities
@@ -18,6 +24,12 @@ import com.universalbridge.automotive.core.model.UnifiedSessionState
 import com.universalbridge.automotive.core.model.WidgetId
 import com.universalbridge.automotive.data.PreferencesRepository
 import com.universalbridge.automotive.hardware.HardwareDeviceBridge
+import com.universalbridge.automotive.live.LiveCalendarRepository
+import com.universalbridge.automotive.live.LiveDeviceStatusProvider
+import com.universalbridge.automotive.live.LiveDeviceTelemetry
+import com.universalbridge.automotive.live.LiveLocationProvider
+import com.universalbridge.automotive.live.LiveMediaCommsHub
+import com.universalbridge.automotive.live.LiveWeatherAndRoutingRepository
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -26,6 +38,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlin.math.abs
 
 enum class WorkspaceMode {
     SPLIT,
@@ -38,15 +51,27 @@ data class HeadUnitUiState(
     val managingPanel: PanelId? = null,
     val wrapStackNavigation: Boolean = true,
     val showSwipeHints: Boolean = true,
+    val autoGpsSpeedLockout: Boolean = true,
     val voiceOverlayVisible: Boolean = false,
     val voiceStatusMessage: String = "Listening — choose a quick voice command",
     val devDrawerVisible: Boolean = false,
     val discoveredHardware: List<ConnectedDeviceDescriptor> = emptyList(),
+    val hasLocationPermission: Boolean = false,
+    val hasCalendarPermission: Boolean = false,
+    val hasBluetoothPermission: Boolean = false,
+    val hasNotificationAccess: Boolean = false,
+    val weatherRefreshing: Boolean = false,
+    val deviceTelemetry: LiveDeviceTelemetry = LiveDeviceTelemetry(85, "Wi-Fi", 4),
 )
 
 class HeadUnitViewModel(application: Application) : AndroidViewModel(application) {
+    private val appContext = application.applicationContext
     private val preferences = PreferencesRepository(application)
     private val hardwareBridge = HardwareDeviceBridge(application)
+    private val locationProvider = LiveLocationProvider(application)
+    private val calendarRepository = LiveCalendarRepository(application)
+    private val deviceStatusProvider = LiveDeviceStatusProvider(application)
+
     val bridgeManager = BridgeManager()
     val session = bridgeManager.session
 
@@ -56,7 +81,16 @@ class HeadUnitViewModel(application: Application) : AndroidViewModel(application
     private val _uiState = MutableStateFlow(HeadUnitUiState())
     val uiState: StateFlow<HeadUnitUiState> = _uiState.asStateFlow()
 
+    private val _liveAlbumArt = MutableStateFlow<Bitmap?>(null)
+    val liveAlbumArt: StateFlow<Bitmap?> = _liveAlbumArt.asStateFlow()
+
     private var usbReceiver: BroadcastReceiver? = null
+    private var lastWeatherFetchMs = 0L
+    private var lastWeatherLat: Double? = null
+    private var lastWeatherLon: Double? = null
+    private var lastGeocodeLat: Double? = null
+    private var lastGeocodeLon: Double? = null
+    private var resolvedAreaLabel: String? = null
 
     init {
         viewModelScope.launch {
@@ -75,11 +109,45 @@ class HeadUnitViewModel(application: Application) : AndroidViewModel(application
                 )
             }
 
-            // Prefer attached physical USB hardware if present; otherwise connect Pixel 9 Pro demo device.
+            refreshPermissionsAndLiveFeeds()
+
             val physical = hardwareBridge.scanAttachedHardware()
             _uiState.update { it.copy(discoveredHardware = physical) }
             val initialDevice = physical.firstOrNull() ?: SampleDevices.pixel9Pro
             connectDevice(initialDevice)
+        }
+
+        // Observe live Now Playing media sessions from BridgeNotificationListenerService
+        viewModelScope.launch {
+            LiveMediaCommsHub.liveMedia.collect { snapshot ->
+                _liveAlbumArt.value = snapshot?.albumArt
+                if (snapshot != null) {
+                    session.updateLiveMediaSession(
+                        isLive = true,
+                        appName = snapshot.appName,
+                        title = snapshot.title,
+                        artist = snapshot.artist,
+                        album = snapshot.album,
+                        durationSec = snapshot.durationSec,
+                        elapsedSec = snapshot.elapsedSec,
+                        isPlaying = snapshot.isPlaying,
+                    )
+                } else {
+                    session.updateLiveMediaSession(isLive = false)
+                }
+            }
+        }
+
+        // Observe live incoming message notifications from BridgeNotificationListenerService
+        viewModelScope.launch {
+            LiveMediaCommsHub.liveMessages.collect { messages ->
+                val enabled = LiveMediaCommsHub.isNotificationAccessEnabled(appContext)
+                if (enabled) {
+                    session.updateLiveMessages(messages, isLive = true)
+                } else {
+                    session.updateLiveMessages(emptyList(), isLive = false)
+                }
+            }
         }
 
         // Listen for real USB attach/detach events on Android tablets and AAOS head units
@@ -95,22 +163,231 @@ class HeadUnitViewModel(application: Application) : AndroidViewModel(application
             )
         }
 
-        // Lightweight 1-second media & call duration ticker scoped to ViewModel lifecycle
+        // 1-second media & call duration ticker + 15-second device battery/network refresh
         viewModelScope.launch {
+            var ticks = 0
             while (isActive) {
                 delay(1_000L)
-                session.advanceMediaSecond()
+                if (!session.current.media.isLiveSession) {
+                    session.advanceMediaSecond()
+                }
                 session.advanceCallSecond()
+                if (ticks % 15 == 0) {
+                    _uiState.update { it.copy(deviceTelemetry = deviceStatusProvider.readTelemetry()) }
+                }
+                ticks += 1
             }
         }
     }
 
     override fun onCleared() {
+        locationProvider.stopUpdates()
         usbReceiver?.let { receiver ->
-            runCatching { getApplication<Application>().unregisterReceiver(receiver) }
+            runCatching { appContext.unregisterReceiver(receiver) }
         }
         usbReceiver = null
         super.onCleared()
+    }
+
+    /**
+     * Re-checks Android runtime permissions and Notification Access (called on
+     * startup, after permission dialogs, and in Activity.onResume) and activates
+     * all granted live feeds automatically.
+     */
+    fun refreshPermissionsAndLiveFeeds() {
+        val hasLoc = locationProvider.hasLocationPermission()
+        val hasCal = calendarRepository.hasCalendarPermission()
+        val hasBt = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            ContextCompat.checkSelfPermission(
+                appContext,
+                Manifest.permission.BLUETOOTH_CONNECT,
+            ) == PackageManager.PERMISSION_GRANTED
+        } else {
+            true
+        }
+        val hasNotif = LiveMediaCommsHub.isNotificationAccessEnabled(appContext)
+
+        _uiState.update {
+            it.copy(
+                hasLocationPermission = hasLoc,
+                hasCalendarPermission = hasCal,
+                hasBluetoothPermission = hasBt,
+                hasNotificationAccess = hasNotif,
+                deviceTelemetry = deviceStatusProvider.readTelemetry(),
+            )
+        }
+
+        if (hasLoc) {
+            startLiveLocationTracking()
+        } else {
+            locationProvider.stopUpdates()
+        }
+
+        if (hasCal) {
+            refreshLiveCalendar()
+        }
+
+        if (hasBt) {
+            refreshHardwareDevices()
+        }
+
+        if (hasNotif) {
+            val msgs = LiveMediaCommsHub.liveMessages.value
+            session.updateLiveMessages(msgs, isLive = true)
+        }
+    }
+
+    private fun startLiveLocationTracking() {
+        locationProvider.startUpdates { fix ->
+            val applySpeed = _uiState.value.autoGpsSpeedLockout
+            val wasLocked = session.current.isMotionLocked
+            session.updateLiveGps(
+                latitude = fix.latitude,
+                longitude = fix.longitude,
+                speedMph = fix.speedMph,
+                bearingDeg = fix.bearingDeg,
+                locationLabel = resolvedAreaLabel,
+                applySpeedToMotionLock = applySpeed,
+            )
+
+            // Automatically close edit overlays when real GPS speed enters Drive
+            if (applySpeed && !wasLocked && session.current.isMotionLocked) {
+                _uiState.update {
+                    it.copy(
+                        managingPanel = null,
+                        mode = if (it.mode == WorkspaceMode.APPS) WorkspaceMode.SPLIT else it.mode,
+                    )
+                }
+                bridgeManager.logCustomEvent(
+                    LifecycleStage.SAFETY,
+                    "GPS detected movement (${fix.speedMph} mph) — NHTSA stack-edit lockout active",
+                )
+            }
+
+            maybeRefreshAreaAndWeather(fix.latitude, fix.longitude, force = false)
+        }
+    }
+
+    fun refreshLiveWeatherNow() {
+        val lat = session.current.navigation.latitude
+        val lon = session.current.navigation.longitude
+        if (lat != null && lon != null) {
+            maybeRefreshAreaAndWeather(lat, lon, force = true)
+        }
+    }
+
+    private fun maybeRefreshAreaAndWeather(lat: Double, lon: Double, force: Boolean) {
+        val now = System.currentTimeMillis()
+        val movedFar = lastWeatherLat == null || lastWeatherLon == null ||
+            abs(lat - lastWeatherLat!!) > 0.015 || abs(lon - lastWeatherLon!!) > 0.015
+        val stale = now - lastWeatherFetchMs > 10 * 60 * 1_000L
+
+        if (!force && !movedFar && !stale) return
+
+        lastWeatherFetchMs = now
+        lastWeatherLat = lat
+        lastWeatherLon = lon
+
+        viewModelScope.launch {
+            _uiState.update { it.copy(weatherRefreshing = true) }
+            try {
+                val needGeocode = resolvedAreaLabel == null || lastGeocodeLat == null ||
+                    abs(lat - (lastGeocodeLat ?: 0.0)) > 0.03 || abs(lon - (lastGeocodeLon ?: 0.0)) > 0.03
+                if (needGeocode) {
+                    val label = locationProvider.reverseGeocodeArea(lat, lon)
+                    if (label != null) {
+                        resolvedAreaLabel = label
+                        lastGeocodeLat = lat
+                        lastGeocodeLon = lon
+                        session.updateLiveGps(
+                            latitude = lat,
+                            longitude = lon,
+                            speedMph = session.current.navigation.speedMph,
+                            bearingDeg = session.current.navigation.bearingDeg,
+                            locationLabel = label,
+                            applySpeedToMotionLock = false,
+                        )
+                    }
+                }
+
+                val areaName = resolvedAreaLabel ?: String.format("%.3f, %.3f", lat, lon)
+                val weather = LiveWeatherAndRoutingRepository.fetchLiveWeather(lat, lon, areaName)
+                if (weather != null) {
+                    session.updateLiveWeather(weather)
+                    bridgeManager.logCustomEvent(
+                        LifecycleStage.STACK,
+                        "Live weather updated (${weather.temperatureF}°F · ${weather.locationName})",
+                    )
+                }
+            } finally {
+                _uiState.update { it.copy(weatherRefreshing = false) }
+            }
+        }
+    }
+
+    fun refreshLiveCalendar() {
+        viewModelScope.launch {
+            val events = calendarRepository.loadUpcomingEvents()
+            if (events != null) {
+                session.updateCalendarEvents(events, isLive = true)
+            }
+        }
+    }
+
+    fun routeToAgendaItem(item: CalendarAgendaItem) {
+        if (item.routeId != null) {
+            selectRoute(item.routeId, focusNav = true)
+            return
+        }
+
+        val query = item.location.takeIf {
+            it.isNotBlank() && !it.equals("No location set", ignoreCase = true)
+        } ?: item.title
+
+        focusWidget(WidgetId.NAV_MAP, PanelId.LEFT)
+        val originLat = session.current.navigation.latitude
+        val originLon = session.current.navigation.longitude
+
+        if (originLat == null || originLon == null) {
+            session.updateLiveRoute(
+                destinationName = item.title,
+                summary = query,
+                points = emptyList(),
+            )
+            return
+        }
+
+        viewModelScope.launch {
+            session.updateLiveRoute(item.title, "Calculating route to $query...", emptyList())
+            val dest = locationProvider.geocodeAddress(query)
+            if (dest == null) {
+                session.updateLiveRoute(item.title, query, emptyList())
+                return@launch
+            }
+            val route = LiveWeatherAndRoutingRepository.fetchDrivingRoute(
+                originLat = originLat,
+                originLon = originLon,
+                destLat = dest.first,
+                destLon = dest.second,
+            )
+            if (route != null) {
+                session.updateLiveRoute(
+                    destinationName = item.title,
+                    summary = "${route.etaMinutes} min · ${route.distanceMiles} mi · $query",
+                    points = route.polylinePoints,
+                )
+                bridgeManager.logCustomEvent(
+                    LifecycleStage.STACK,
+                    "Live route plotted -> ${item.title} (${route.distanceMiles} mi, ${route.etaMinutes} min)",
+                )
+            } else {
+                session.updateLiveRoute(item.title, query, emptyList())
+            }
+        }
+    }
+
+    fun clearLiveRoute() {
+        session.updateLiveRoute(null, null, emptyList())
     }
 
     fun connectDevice(device: ConnectedDeviceDescriptor) {
@@ -149,8 +426,8 @@ class HeadUnitViewModel(application: Application) : AndroidViewModel(application
             } else {
                 ConnectionTransport.USB_C
             },
-            batteryLevel = 88,
-            signalStrength = 4,
+            batteryLevel = _uiState.value.deviceTelemetry.batteryPercent,
+            signalStrength = _uiState.value.deviceTelemetry.signalBars,
             capabilities = DeviceCapabilities(
                 wirelessProjection = protocol != "bt-hfp",
                 voiceAssistant = protocol != "bt-hfp",
@@ -185,7 +462,13 @@ class HeadUnitViewModel(application: Application) : AndroidViewModel(application
         _uiState.update { it.copy(devDrawerVisible = false) }
     }
 
+    fun toggleAutoGpsSpeedLockout() {
+        _uiState.update { it.copy(autoGpsSpeedLockout = !it.autoGpsSpeedLockout) }
+    }
+
     fun toggleMotionState() {
+        // Manual gear toggle temporarily pauses auto GPS speed override so Park/Drive can be tested indoors
+        _uiState.update { it.copy(autoGpsSpeedLockout = false) }
         val nextSpeed = if (session.current.isMotionLocked) 0 else 42
         session.setSpeedMph(nextSpeed)
         if (nextSpeed > 0) {
@@ -339,8 +622,9 @@ class HeadUnitViewModel(application: Application) : AndroidViewModel(application
             }
 
             command.contains("next track", ignoreCase = true) -> {
-                session.nextTrack()
-                "$assistant: Now playing \"${session.current.media.currentTrack.title}\"."
+                nextTrack()
+                val title = session.current.media.liveTitle ?: session.current.media.currentTrack.title
+                "$assistant: Skipped to \"$title\"."
             }
 
             command.contains("68", ignoreCase = true) -> {
@@ -367,13 +651,29 @@ class HeadUnitViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun selectRoute(routeId: String, focusNav: Boolean = false) {
+        session.updateLiveRoute(null, null, emptyList())
         session.selectRoute(routeId)
         if (focusNav) focusWidget(WidgetId.NAV_MAP, PanelId.LEFT)
     }
 
-    fun togglePlayback() = session.togglePlayback()
-    fun nextTrack() = session.nextTrack()
-    fun previousTrack() = session.previousTrack()
+    fun togglePlayback() {
+        if (!session.current.media.isLiveSession || !LiveMediaCommsHub.togglePlayPause()) {
+            session.togglePlayback()
+        }
+    }
+
+    fun nextTrack() {
+        if (!session.current.media.isLiveSession || !LiveMediaCommsHub.skipNext()) {
+            session.nextTrack()
+        }
+    }
+
+    fun previousTrack() {
+        if (!session.current.media.isLiveSession || !LiveMediaCommsHub.skipPrevious()) {
+            session.previousTrack()
+        }
+    }
+
     fun selectTrack(index: Int) = session.selectTrack(index)
     fun adjustDriverTemp(delta: Int) = session.adjustDriverTemp(delta)
     fun adjustPassengerTemp(delta: Int) = session.adjustPassengerTemp(delta)
@@ -384,7 +684,16 @@ class HeadUnitViewModel(application: Application) : AndroidViewModel(application
     fun setDriveMode(mode: DriveMode) = session.setDriveMode(mode)
     fun startOrToggleCall(contact: String) = session.startOrToggleCall(contact)
     fun endCall() = session.endCall()
-    fun sendQuickReply(reply: String) = session.sendQuickReply(reply)
+
+    fun sendQuickReply(reply: String, notificationKey: String? = null) {
+        if (notificationKey != null && LiveMediaCommsHub.sendQuickReply(appContext, notificationKey, reply)) {
+            bridgeManager.logCustomEvent(LifecycleStage.STACK, "Sent live quick reply via Android notification action")
+            session.sendQuickReply("Sent: \"$reply\"")
+        } else {
+            session.sendQuickReply("Sent quick reply: \"$reply\"")
+        }
+    }
+
     fun clearLogs() = bridgeManager.clearEventLog()
 
     private fun persistStacks() {

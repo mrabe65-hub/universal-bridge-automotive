@@ -1,5 +1,6 @@
 package com.universalbridge.automotive.ui.components
 
+import android.graphics.Bitmap
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -41,7 +42,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.universalbridge.automotive.core.model.DriveMode
 import com.universalbridge.automotive.core.model.PanelId
 import com.universalbridge.automotive.core.model.PlatformType
 import com.universalbridge.automotive.core.model.UnifiedSessionState
@@ -50,13 +50,17 @@ import com.universalbridge.automotive.ui.theme.LocalAutomotivePalette
 import com.universalbridge.automotive.ui.theme.PlatformStyle
 import com.universalbridge.automotive.ui.theme.widgetBadgeColor
 import com.universalbridge.automotive.ui.theme.widgetIcon
+import com.universalbridge.automotive.ui.widgets.WidgetActionCallbacks
 import com.universalbridge.automotive.ui.widgets.WidgetBodyContent
+import com.universalbridge.automotive.viewmodel.HeadUnitUiState
 import kotlinx.coroutines.flow.distinctUntilChanged
 
 @Composable
 fun DualStackPanel(
     panelId: PanelId,
     state: UnifiedSessionState,
+    uiState: HeadUnitUiState,
+    liveAlbumArt: Bitmap?,
     platformStyle: PlatformStyle,
     isManaging: Boolean,
     showSwipeHints: Boolean,
@@ -67,20 +71,7 @@ fun DualStackPanel(
     onAddWidget: (WidgetId) -> Unit,
     onRemoveWidget: (WidgetId) -> Unit,
     onReorderWidget: (WidgetId, Int) -> Unit,
-    onSelectRoute: (String, Boolean) -> Unit,
-    onTogglePlay: () -> Unit,
-    onPrevTrack: () -> Unit,
-    onNextTrack: () -> Unit,
-    onSelectTrack: (Int) -> Unit,
-    onCallContact: (String) -> Unit,
-    onEndCall: () -> Unit,
-    onSendQuickReply: (String) -> Unit,
-    onSetDriveMode: (DriveMode) -> Unit,
-    onAdjustDriverTemp: (Int) -> Unit,
-    onAdjustPassengerTemp: (Int) -> Unit,
-    onSetFanLevel: (Int) -> Unit,
-    onCycleSeatHeat: () -> Unit,
-    onToggleDefrost: () -> Unit,
+    widgetCallbacks: WidgetActionCallbacks,
     modifier: Modifier = Modifier,
 ) {
     val palette = LocalAutomotivePalette.current
@@ -96,7 +87,6 @@ fun DualStackPanel(
         pageCount = { stack.widgets.size },
     )
 
-    // Keep VerticalPager synchronized when activeIndex changes via buttons, voice, or stack edits
     LaunchedEffect(stack.activeIndex, stack.widgets) {
         val target = stack.activeIndex.coerceIn(0, stack.widgets.lastIndex)
         if (pagerState.currentPage != target) {
@@ -104,7 +94,6 @@ fun DualStackPanel(
         }
     }
 
-    // Push user swipe gestures back into UnifiedSessionStore
     LaunchedEffect(pagerState) {
         snapshotFlow { pagerState.settledPage }
             .distinctUntilChanged()
@@ -116,7 +105,6 @@ fun DualStackPanel(
     }
 
     Box(modifier = modifier.padding(bottom = 8.dp)) {
-        // Subtle physical stack depth lips behind the active surface
         if (stack.widgets.size > 1) {
             Box(
                 modifier = Modifier
@@ -149,7 +137,6 @@ fun DualStackPanel(
                 .padding(bottom = if (stack.widgets.size > 1) 6.dp else 0.dp),
         ) {
             Column(modifier = Modifier.fillMaxSize()) {
-                // Panel Header with Driver-Sized Controls (40dp+)
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -246,7 +233,6 @@ fun DualStackPanel(
 
                 HorizontalDivider(color = palette.border)
 
-                // Main VerticalPager Swipe Area + Right-Edge Pagination Dots + Stack Manager Sheet
                 Box(
                     modifier = Modifier
                         .weight(1f)
@@ -254,7 +240,8 @@ fun DualStackPanel(
                 ) {
                     VerticalPager(
                         state = pagerState,
-                        userScrollEnabled = !isManaging && stack.widgets.size > 1,
+                        // When interactive OSM map is active, allow panning the map cleanly; header ▲/▼ and pagination dots still switch stack immediately
+                        userScrollEnabled = !isManaging && stack.widgets.size > 1 && activeWidget != WidgetId.NAV_MAP,
                         modifier = Modifier
                             .fillMaxSize()
                             .padding(start = 12.dp, top = 10.dp, end = 22.dp, bottom = 10.dp),
@@ -263,25 +250,13 @@ fun DualStackPanel(
                         WidgetBodyContent(
                             widgetId = widgetId,
                             state = state,
+                            uiState = uiState,
+                            liveAlbumArt = liveAlbumArt,
                             platformStyle = platformStyle,
-                            onSelectRoute = onSelectRoute,
-                            onTogglePlay = onTogglePlay,
-                            onPrevTrack = onPrevTrack,
-                            onNextTrack = onNextTrack,
-                            onSelectTrack = onSelectTrack,
-                            onCallContact = onCallContact,
-                            onEndCall = onEndCall,
-                            onSendQuickReply = onSendQuickReply,
-                            onSetDriveMode = onSetDriveMode,
-                            onAdjustDriverTemp = onAdjustDriverTemp,
-                            onAdjustPassengerTemp = onAdjustPassengerTemp,
-                            onSetFanLevel = onSetFanLevel,
-                            onCycleSeatHeat = onCycleSeatHeat,
-                            onToggleDefrost = onToggleDefrost,
+                            callbacks = widgetCallbacks,
                         )
                     }
 
-                    // Right-Edge Vertical Stack Dots
                     Column(
                         modifier = Modifier
                             .align(Alignment.CenterEnd)
@@ -302,7 +277,6 @@ fun DualStackPanel(
                         }
                     }
 
-                    // Inline Stack Manager Overlay (Unlocked only while Parked)
                     if (isManaging && !isLocked) {
                         val available = WidgetId.entries.filterNot { it in stack.widgets }
                         Surface(
@@ -448,20 +422,24 @@ fun DualStackPanel(
                     }
                 }
 
-                // Footer Swipe Hint Bar
                 if (showSwipeHints) {
                     val nextWidget = stack.widgets[(stack.activeIndex + 1) % stack.widgets.size]
                     HorizontalDivider(color = palette.border)
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .clickable(enabled = stack.widgets.size > 1, onClick = onSwipeUp)
                             .padding(horizontal = 12.dp, vertical = 6.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Text(
                             text = if (stack.widgets.size > 1) {
-                                "Swipe ▲▼ · Next: ${nextWidget.shortTitle}"
+                                if (activeWidget == WidgetId.NAV_MAP) {
+                                    "Tap here or ▲▼ · Next: ${nextWidget.shortTitle}"
+                                } else {
+                                    "Swipe ▲▼ · Next: ${nextWidget.shortTitle}"
+                                }
                             } else if (isLocked) {
                                 "Driving · Shift to P to edit stack"
                             } else {

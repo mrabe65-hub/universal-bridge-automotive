@@ -121,6 +121,44 @@ data class QuickMessage(
     val preview: String,
     val timestamp: String,
     val unread: Boolean = true,
+    val appLabel: String? = null,
+    val notificationKey: String? = null,
+    val canReply: Boolean = false,
+)
+
+data class WeatherForecastSlot(
+    val timeLabel: String,
+    val tempF: Int,
+)
+
+data class WeatherState(
+    val locationName: String = "Marin / San Francisco Bay",
+    val temperatureF: Int = 64,
+    val conditionLabel: String = "Coastal Fog Clearing · Dry Roads",
+    val windMph: Int = 11,
+    val windDirection: String = "NW",
+    val visibilityMiles: Double = 10.0,
+    val feelsLikeF: Int = 62,
+    val hourlySlots: List<WeatherForecastSlot> = listOf(
+        WeatherForecastSlot("9 AM", 65),
+        WeatherForecastSlot("11 AM", 69),
+        WeatherForecastSlot("1 PM", 72),
+    ),
+    val isLive: Boolean = false,
+    val updatedAtLabel: String = "Sample",
+)
+
+data class CalendarAgendaItem(
+    val id: String,
+    val timeLabel: String,
+    val title: String,
+    val location: String,
+    val routeId: String? = null,
+)
+
+data class GeoPointData(
+    val latitude: Double,
+    val longitude: Double,
 )
 
 enum class DisplayTheme {
@@ -139,6 +177,14 @@ data class NavigationState(
     val routes: List<NavigationRoute>,
     val isNavigating: Boolean = true,
     val speedMph: Int = 0, // Starts in Park (0 mph); motion lockout activates when speedMph > 0
+    val gpsActive: Boolean = false,
+    val latitude: Double? = null,
+    val longitude: Double? = null,
+    val bearingDeg: Float = 0f,
+    val locationLabel: String = "San Francisco Bay",
+    val liveDestinationName: String? = null,
+    val liveDestinationSummary: String? = null,
+    val liveRoutePoints: List<GeoPointData> = emptyList(),
 )
 
 data class MediaState(
@@ -146,6 +192,14 @@ data class MediaState(
     val currentTrackIndex: Int = 0,
     val isPlaying: Boolean = true,
     val elapsedSec: Int = 74,
+    val isLiveSession: Boolean = false,
+    val liveAppName: String? = null,
+    val liveTitle: String? = null,
+    val liveArtist: String? = null,
+    val liveAlbum: String? = null,
+    val liveDurationSec: Int = 0,
+    val liveElapsedSec: Int = 0,
+    val liveIsPlaying: Boolean = false,
 ) {
     val currentTrack: MediaTrack
         get() = tracks[currentTrackIndex.coerceIn(0, tracks.lastIndex)]
@@ -156,6 +210,7 @@ data class CommunicationsState(
     val callDurationSec: Int = 0,
     val lastMessageReply: String? = null,
     val messages: List<QuickMessage>,
+    val messagesAreLive: Boolean = false,
 )
 
 data class AssistantState(
@@ -181,6 +236,9 @@ data class UnifiedSessionState(
     val navigation: NavigationState,
     val media: MediaState,
     val communications: CommunicationsState,
+    val weather: WeatherState = WeatherState(),
+    val calendarEvents: List<CalendarAgendaItem> = emptyList(),
+    val calendarIsLive: Boolean = false,
     val assistant: AssistantState = AssistantState(),
     val vehicle: VehicleState = VehicleState(),
     val leftStack: PanelStackState,
