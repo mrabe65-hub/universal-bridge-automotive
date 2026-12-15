@@ -6,6 +6,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -137,95 +138,104 @@ fun DualStackPanel(
                 .padding(bottom = if (stack.widgets.size > 1) 4.dp else 0.dp),
         ) {
             Column(modifier = Modifier.fillMaxSize()) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 10.dp, vertical = 5.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        modifier = Modifier.weight(1f),
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(24.dp)
-                                .clip(RoundedCornerShape(platformStyle.iconCornerDp.dp))
-                                .background(widgetBadgeColor(activeWidget, isIos)),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Icon(
-                                imageVector = widgetIcon(activeWidget),
-                                contentDescription = null,
-                                tint = Color.White,
-                                modifier = Modifier.size(14.dp),
-                            )
-                        }
-                        Text(
-                            text = activeWidget.title,
-                            color = palette.text,
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        Text(
-                            text = "${stack.activeIndex + 1}/${stack.widgets.size}",
-                            color = palette.muted,
-                            fontSize = 11.sp,
-                            fontFamily = FontFamily.Monospace,
-                        )
-                    }
+                BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                    val narrow = maxWidth < 270.dp
+                    val btnSize = if (narrow) 28 else 32
 
                     Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = if (narrow) 8.dp else 10.dp, vertical = 5.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
-                        HeaderIconChip(
-                            icon = Icons.Rounded.KeyboardArrowUp,
-                            contentDescription = "Previous widget",
-                            enabled = stack.widgets.size > 1,
-                            onClick = onSwipeDown,
-                        )
-                        HeaderIconChip(
-                            icon = Icons.Rounded.KeyboardArrowDown,
-                            contentDescription = "Next widget",
-                            enabled = stack.widgets.size > 1,
-                            onClick = onSwipeUp,
-                        )
-
-                        val manageBg = when {
-                            isLocked -> palette.surfaceAlt.copy(alpha = 0.55f)
-                            isManaging -> platformStyle.accent
-                            else -> palette.surfaceAlt
-                        }
-                        Surface(
-                            color = manageBg,
-                            shape = RoundedCornerShape(9.dp),
-                            modifier = Modifier
-                                .height(32.dp)
-                                .clickable(enabled = !isLocked, onClick = onToggleManage),
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            modifier = Modifier.weight(1f),
                         ) {
                             Box(
-                                modifier = Modifier.padding(horizontal = 9.dp),
+                                modifier = Modifier
+                                    .size(22.dp)
+                                    .clip(RoundedCornerShape(platformStyle.iconCornerDp.dp))
+                                    .background(widgetBadgeColor(activeWidget, isIos)),
                                 contentAlignment = Alignment.Center,
                             ) {
-                                Text(
-                                    text = when {
-                                        isLocked -> "Parked"
-                                        isManaging -> "Done"
-                                        else -> "+ Stack"
-                                    },
-                                    color = when {
-                                        isLocked -> palette.muted
-                                        isManaging -> Color.White
-                                        else -> palette.text
-                                    },
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.SemiBold,
+                                Icon(
+                                    imageVector = widgetIcon(activeWidget),
+                                    contentDescription = null,
+                                    tint = Color.White,
+                                    modifier = Modifier.size(13.dp),
                                 )
+                            }
+                            Text(
+                                text = if (narrow) activeWidget.shortTitle else activeWidget.title,
+                                color = palette.text,
+                                fontSize = if (narrow) 12.sp else 13.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            if (!narrow) {
+                                Text(
+                                    text = "${stack.activeIndex + 1}/${stack.widgets.size}",
+                                    color = palette.muted,
+                                    fontSize = 11.sp,
+                                    fontFamily = FontFamily.Monospace,
+                                )
+                            }
+                        }
+
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            HeaderIconChip(
+                                icon = Icons.Rounded.KeyboardArrowUp,
+                                contentDescription = "Previous widget",
+                                enabled = stack.widgets.size > 1,
+                                sizeDp = btnSize,
+                                onClick = onSwipeDown,
+                            )
+                            HeaderIconChip(
+                                icon = Icons.Rounded.KeyboardArrowDown,
+                                contentDescription = "Next widget",
+                                enabled = stack.widgets.size > 1,
+                                sizeDp = btnSize,
+                                onClick = onSwipeUp,
+                            )
+
+                            val manageBg = when {
+                                isLocked -> palette.surfaceAlt.copy(alpha = 0.55f)
+                                isManaging -> platformStyle.accent
+                                else -> palette.surfaceAlt
+                            }
+                            Surface(
+                                color = manageBg,
+                                shape = RoundedCornerShape(9.dp),
+                                modifier = Modifier
+                                    .height(btnSize.dp)
+                                    .clickable(enabled = !isLocked, onClick = onToggleManage),
+                            ) {
+                                Box(
+                                    modifier = Modifier.padding(horizontal = if (narrow) 7.dp else 9.dp),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text(
+                                        text = when {
+                                            isLocked -> if (narrow) "P" else "Parked"
+                                            isManaging -> "Done"
+                                            else -> if (narrow) "+" else "+ Stack"
+                                        },
+                                        color = when {
+                                            isLocked -> palette.muted
+                                            isManaging -> Color.White
+                                            else -> palette.text
+                                        },
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                    )
+                                }
                             }
                         }
                     }
@@ -469,6 +479,7 @@ private fun HeaderIconChip(
     icon: androidx.compose.ui.graphics.vector.ImageVector,
     contentDescription: String,
     enabled: Boolean,
+    sizeDp: Int = 32,
     onClick: () -> Unit,
 ) {
     val palette = LocalAutomotivePalette.current
@@ -476,11 +487,11 @@ private fun HeaderIconChip(
         color = palette.surfaceAlt.copy(alpha = if (enabled) 1f else 0.35f),
         shape = RoundedCornerShape(9.dp),
         modifier = Modifier
-            .size(32.dp)
+            .size(sizeDp.dp)
             .clickable(enabled = enabled, onClick = onClick),
     ) {
         Box(contentAlignment = Alignment.Center) {
-            Icon(icon, contentDescription = contentDescription, tint = palette.text, modifier = Modifier.size(18.dp))
+            Icon(icon, contentDescription = contentDescription, tint = palette.text, modifier = Modifier.size(17.dp))
         }
     }
 }

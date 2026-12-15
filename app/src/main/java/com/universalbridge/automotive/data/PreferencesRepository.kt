@@ -5,6 +5,7 @@ import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
@@ -26,6 +27,7 @@ data class PersistedHeadUnitSettings(
     val displayTheme: DisplayTheme? = null,
     val wrapStackNavigation: Boolean = true,
     val showSwipeHints: Boolean = true,
+    val leftPanelRatio: Float = 0.5f,
 )
 
 class PreferencesRepository(private val context: Context) {
@@ -37,6 +39,7 @@ class PreferencesRepository(private val context: Context) {
         val DISPLAY_THEME = stringPreferencesKey("display_theme")
         val WRAP_STACK_NAVIGATION = booleanPreferencesKey("wrap_stack_navigation")
         val SHOW_SWIPE_HINTS = booleanPreferencesKey("show_swipe_hints")
+        val LEFT_PANEL_RATIO = floatPreferencesKey("left_panel_ratio")
     }
 
     val settingsFlow: Flow<PersistedHeadUnitSettings> = context.headUnitDataStore.data.map { prefs ->
@@ -50,6 +53,7 @@ class PreferencesRepository(private val context: Context) {
             },
             wrapStackNavigation = prefs[Keys.WRAP_STACK_NAVIGATION] ?: true,
             showSwipeHints = prefs[Keys.SHOW_SWIPE_HINTS] ?: true,
+            leftPanelRatio = (prefs[Keys.LEFT_PANEL_RATIO] ?: 0.5f).coerceIn(0.28f, 0.72f),
         )
     }
 
@@ -72,6 +76,12 @@ class PreferencesRepository(private val context: Context) {
         context.headUnitDataStore.edit { prefs ->
             prefs[Keys.WRAP_STACK_NAVIGATION] = wrapStackNavigation
             prefs[Keys.SHOW_SWIPE_HINTS] = showSwipeHints
+        }
+    }
+
+    suspend fun saveLeftPanelRatio(ratio: Float) {
+        context.headUnitDataStore.edit { prefs ->
+            prefs[Keys.LEFT_PANEL_RATIO] = ratio.coerceIn(0.28f, 0.72f)
         }
     }
 

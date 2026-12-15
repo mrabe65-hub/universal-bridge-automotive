@@ -4,6 +4,7 @@ import com.universalbridge.automotive.core.model.CalendarAgendaItem
 import com.universalbridge.automotive.core.model.GeoPointData
 import com.universalbridge.automotive.core.model.QuickMessage
 import com.universalbridge.automotive.core.state.UnifiedSessionStore
+import com.universalbridge.automotive.live.LiveMediaSnapshot
 import com.universalbridge.automotive.live.LiveWeatherAndRoutingRepository
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -148,5 +149,28 @@ class LiveProvidersTest {
         )
         assertTrue(store.current.communications.messagesAreLive)
         assertEquals("key-1", store.current.communications.messages.first().notificationKey)
+    }
+
+    @Test
+    fun `LiveMediaSnapshot extrapolates playback position smoothly while playing and freezes while paused`() {
+        val playing = LiveMediaSnapshot(
+            packageName = "com.google.android.apps.youtube.music",
+            appName = "YouTube Music",
+            title = "Midnight City",
+            artist = "M83",
+            album = "Hurry Up, We're Dreaming",
+            durationSec = 244,
+            basePositionMs = 30_000L,
+            positionUpdateElapsedRealtimeMs = 1_000_000L,
+            playbackSpeed = 1.0f,
+            isPlaying = true,
+        )
+
+        assertEquals(30, playing.currentElapsedSec(nowElapsedRealtimeMs = 1_000_000L))
+        assertEquals(45, playing.currentElapsedSec(nowElapsedRealtimeMs = 1_015_000L))
+        assertEquals(244, playing.currentElapsedSec(nowElapsedRealtimeMs = 1_500_000L))
+
+        val paused = playing.copy(isPlaying = false)
+        assertEquals(30, paused.currentElapsedSec(nowElapsedRealtimeMs = 1_060_000L))
     }
 }

@@ -10,14 +10,20 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.Surface
@@ -25,11 +31,17 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -43,7 +55,6 @@ import com.universalbridge.automotive.core.model.PanelId
 import com.universalbridge.automotive.core.model.PlatformType
 import com.universalbridge.automotive.core.model.WidgetId
 import com.universalbridge.automotive.ui.components.AppsDrawerScreen
-import com.universalbridge.automotive.ui.components.BottomVehicleBar
 import com.universalbridge.automotive.ui.components.BridgeDevDrawer
 import com.universalbridge.automotive.ui.components.DualStackPanel
 import com.universalbridge.automotive.ui.components.LeftSideRail
@@ -57,6 +68,7 @@ import com.universalbridge.automotive.ui.theme.platformStyleFor
 import com.universalbridge.automotive.ui.widgets.WidgetActionCallbacks
 import com.universalbridge.automotive.viewmodel.HeadUnitViewModel
 import com.universalbridge.automotive.viewmodel.WorkspaceMode
+import kotlin.math.roundToInt
 
 @Composable
 fun HeadUnitApp(viewModel: HeadUnitViewModel = viewModel()) {
@@ -114,6 +126,54 @@ fun HeadUnitApp(viewModel: HeadUnitViewModel = viewModel()) {
         Unit
     }
 
+    val openAppInfo = {
+        runCatching {
+            val intent = Intent(
+                Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                Uri.fromParts("package", context.packageName, null),
+            ).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(intent)
+        }
+        Unit
+    }
+
+    val launchMediaApp: (String?) -> Unit = { pkg ->
+        val targetPkg = pkg?.takeIf { it.isNotBlank() } ?: "com.google.android.apps.youtube.music"
+        val launched = runCatching {
+            val launchIntent = context.packageManager.getLaunchIntentForPackage(targetPkg)?.apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            if (launchIntent != null) {
+                context.startActivity(launchIntent)
+                true
+            } else {
+                false
+            }
+        }.getOrDefault(false)
+
+        if (!launched) {
+            val musicLaunched = runCatching {
+                val musicIntent = Intent(Intent.ACTION_MAIN).apply {
+                    addCategory(Intent.CATEGORY_APP_MUSIC)
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                context.startActivity(musicIntent)
+                true
+            }.getOrDefault(false)
+
+            if (!musicLaunched) {
+                runCatching {
+                    val webIntent = Intent(Intent.ACTION_VIEW, Uri.parse("https://music.youtube.com")).apply {
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                    context.startActivity(webIntent)
+                }
+            }
+        }
+    }
+
     val openDialer = {
         runCatching {
             val intent = Intent(Intent.ACTION_DIAL).apply {
@@ -162,6 +222,7 @@ fun HeadUnitApp(viewModel: HeadUnitViewModel = viewModel()) {
             onRequestLocationPermission = requestLocation,
             onRequestCalendarPermission = requestCalendar,
             onOpenNotificationAccess = openNotificationAccess,
+            onLaunchMediaApp = launchMediaApp,
         )
     }
 
@@ -178,113 +239,199 @@ fun HeadUnitApp(viewModel: HeadUnitViewModel = viewModel()) {
                 .background(palette.bg)
                 .safeDrawingPadding(),
         ) {
-            Column(modifier = Modifier.fillMaxSize()) {
-                Row(
+            // Full-height workspace (bottom rail removed so dual panels use 100% vertical height)
+            Row(modifier = Modifier.fillMaxSize()) {
+                LeftSideRail(
+                    sessionState = sessionState,
+                    uiState = uiState,
+                    platformStyle = platformStyle,
+                    onToggleMotion = { viewModel.toggleMotionState() },
+                    onToggleApps = { viewModel.setWorkspaceMode(WorkspaceMode.APPS) },
+                    onFocusNav = { viewModel.focusWidget(WidgetId.NAV_MAP, PanelId.LEFT) },
+                    onFocusMedia = { viewModel.focusWidget(WidgetId.MEDIA_PLAYER, PanelId.RIGHT) },
+                    onOpenVoice = { viewModel.openVoiceOverlay() },
+                    onToggleDevDrawer = { viewModel.toggleDevDrawer() },
+                    onToggleSettings = { viewModel.setWorkspaceMode(WorkspaceMode.SETTINGS) },
+                )
+
+                Box(
                     modifier = Modifier
                         .weight(1f)
-                        .fillMaxWidth(),
+                        .fillMaxSize(),
                 ) {
-                    LeftSideRail(
-                        bridgeState = bridgeState,
-                        sessionState = sessionState,
-                        uiState = uiState,
-                        platformStyle = platformStyle,
-                        onToggleApps = { viewModel.setWorkspaceMode(WorkspaceMode.APPS) },
-                        onFocusNav = { viewModel.focusWidget(WidgetId.NAV_MAP, PanelId.LEFT) },
-                        onFocusMedia = { viewModel.focusWidget(WidgetId.MEDIA_PLAYER, PanelId.RIGHT) },
-                        onOpenVoice = { viewModel.openVoiceOverlay() },
-                        onToggleDevDrawer = { viewModel.toggleDevDrawer() },
-                        onToggleSettings = { viewModel.setWorkspaceMode(WorkspaceMode.SETTINGS) },
-                    )
+                    when {
+                        bridgeState.activeModuleId == null -> StandbyWorkspace(
+                            onConnectPixel = { viewModel.connectDevice(SampleDevices.pixel9Pro) },
+                            onConnectIphone = { viewModel.connectDevice(SampleDevices.iphone16Pro) },
+                        )
 
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .fillMaxSize(),
-                    ) {
-                        when {
-                            bridgeState.activeModuleId == null -> StandbyWorkspace(
-                                onConnectPixel = { viewModel.connectDevice(SampleDevices.pixel9Pro) },
-                                onConnectIphone = { viewModel.connectDevice(SampleDevices.iphone16Pro) },
-                            )
+                        uiState.mode == WorkspaceMode.APPS && !sessionState.isMotionLocked -> AppsDrawerScreen(
+                            state = sessionState,
+                            platformStyle = platformStyle,
+                            onAddWidget = { panel, widget -> viewModel.addWidgetToPanel(panel, widget) },
+                            onClose = { viewModel.setWorkspaceMode(WorkspaceMode.SPLIT) },
+                        )
 
-                            uiState.mode == WorkspaceMode.APPS && !sessionState.isMotionLocked -> AppsDrawerScreen(
-                                state = sessionState,
-                                platformStyle = platformStyle,
-                                onAddWidget = { panel, widget -> viewModel.addWidgetToPanel(panel, widget) },
-                                onClose = { viewModel.setWorkspaceMode(WorkspaceMode.SPLIT) },
-                            )
+                        uiState.mode == WorkspaceMode.SETTINGS -> SettingsScreen(
+                            state = sessionState,
+                            bridgeState = bridgeState,
+                            uiState = uiState,
+                            platformStyle = platformStyle,
+                            onToggleTheme = { viewModel.toggleTheme() },
+                            onToggleWrap = { viewModel.toggleWrapStackNavigation() },
+                            onToggleSwipeHints = { viewModel.toggleShowSwipeHints() },
+                            onToggleAutoGpsLockout = { viewModel.toggleAutoGpsSpeedLockout() },
+                            onToggleMotion = { viewModel.toggleMotionState() },
+                            onResetSplitRatio = { viewModel.resetSplitRatio() },
+                            onResetStacks = { viewModel.resetDefaultStacks() },
+                            onQuickConnect = { viewModel.connectDevice(it) },
+                            onRequestLocationPermission = requestLocation,
+                            onRequestCalendarPermission = requestCalendar,
+                            onRequestBluetoothPermission = requestBluetooth,
+                            onOpenNotificationAccess = openNotificationAccess,
+                            onOpenAppInfo = openAppInfo,
+                            onClose = { viewModel.setWorkspaceMode(WorkspaceMode.SPLIT) },
+                        )
 
-                            uiState.mode == WorkspaceMode.SETTINGS -> SettingsScreen(
-                                state = sessionState,
-                                bridgeState = bridgeState,
-                                uiState = uiState,
-                                platformStyle = platformStyle,
-                                onToggleTheme = { viewModel.toggleTheme() },
-                                onToggleWrap = { viewModel.toggleWrapStackNavigation() },
-                                onToggleSwipeHints = { viewModel.toggleShowSwipeHints() },
-                                onToggleAutoGpsLockout = { viewModel.toggleAutoGpsSpeedLockout() },
-                                onToggleMotion = { viewModel.toggleMotionState() },
-                                onResetStacks = { viewModel.resetDefaultStacks() },
-                                onQuickConnect = { viewModel.connectDevice(it) },
-                                onRequestLocationPermission = requestLocation,
-                                onRequestCalendarPermission = requestCalendar,
-                                onRequestBluetoothPermission = requestBluetooth,
-                                onOpenNotificationAccess = openNotificationAccess,
-                                onClose = { viewModel.setWorkspaceMode(WorkspaceMode.SPLIT) },
-                            )
+                        else -> Column(modifier = Modifier.fillMaxSize()) {
+                            val detection = bridgeState.activeDetection
+                            if (detection?.platform == PlatformType.UNKNOWN) {
+                                BannerStrip(
+                                    accent = Color(0xFFF59E0B),
+                                    text = if (detection.conflictDetected) {
+                                        "FallbackUniversalView: Conflicting signals rejected — onboard stacks active."
+                                    } else {
+                                        "FallbackUniversalView: Unverified BT/USB link — onboard stacks active."
+                                    },
+                                    actionLabel = "Inspect",
+                                    onAction = { viewModel.toggleDevDrawer() },
+                                )
+                            }
 
-                            else -> Column(modifier = Modifier.fillMaxSize()) {
-                                val detection = bridgeState.activeDetection
-                                if (detection?.platform == PlatformType.UNKNOWN) {
-                                    BannerStrip(
-                                        accent = Color(0xFFF59E0B),
-                                        text = if (detection.conflictDetected) {
-                                            "FallbackUniversalView: Conflicting signals rejected — onboard stacks active."
-                                        } else {
-                                            "FallbackUniversalView: Unverified BT/USB link — onboard stacks active."
-                                        },
-                                        actionLabel = "Inspect",
-                                        onAction = { viewModel.toggleDevDrawer() },
+                            if (sessionState.isMotionLocked) {
+                                BannerStrip(
+                                    accent = Color(0xFF38BDF8),
+                                    text = "Driving (${sessionState.navigation.speedMph} mph): Stack editing locked per NHTSA guidelines.",
+                                    actionLabel = "Shift to P",
+                                    onAction = { viewModel.toggleMotionState() },
+                                )
+                            }
+
+                            // Proportionally resizable left & right widget stacks
+                            BoxWithConstraints(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                            ) {
+                                val density = LocalDensity.current
+                                val dividerWidth = 18.dp
+                                val availablePx = with(density) { (maxWidth - dividerWidth).toPx().coerceAtLeast(1f) }
+                                var isDraggingSplit by remember { mutableStateOf(false) }
+                                val latestRatio by rememberUpdatedState(uiState.leftPanelRatio)
+                                val leftRatio = uiState.leftPanelRatio.coerceIn(0.28f, 0.72f)
+                                val rightRatio = (1f - leftRatio).coerceAtLeast(0.28f)
+
+                                Row(modifier = Modifier.fillMaxSize()) {
+                                    DualStackPanel(
+                                        panelId = PanelId.LEFT,
+                                        state = sessionState,
+                                        uiState = uiState,
+                                        liveAlbumArt = liveAlbumArt,
+                                        platformStyle = platformStyle,
+                                        isManaging = uiState.managingPanel == PanelId.LEFT,
+                                        showSwipeHints = uiState.showSwipeHints,
+                                        onSwipeUp = { viewModel.swipePanel(PanelId.LEFT, directionUp = true) },
+                                        onSwipeDown = { viewModel.swipePanel(PanelId.LEFT, directionUp = false) },
+                                        onJumpIndex = { idx -> viewModel.jumpPanelToIndex(PanelId.LEFT, idx) },
+                                        onToggleManage = { viewModel.toggleManagePanel(PanelId.LEFT) },
+                                        onAddWidget = { wid -> viewModel.addWidgetToPanel(PanelId.LEFT, wid) },
+                                        onRemoveWidget = { wid -> viewModel.removeWidgetFromPanel(PanelId.LEFT, wid) },
+                                        onReorderWidget = { wid, delta -> viewModel.reorderWidgetInPanel(PanelId.LEFT, wid, delta) },
+                                        widgetCallbacks = widgetCallbacks,
+                                        modifier = Modifier
+                                            .weight(leftRatio)
+                                            .fillMaxSize(),
                                     )
-                                }
 
-                                if (sessionState.isMotionLocked) {
-                                    BannerStrip(
-                                        accent = Color(0xFF38BDF8),
-                                        text = "Driving (${sessionState.navigation.speedMph} mph): Stack editing locked per NHTSA guidelines.",
-                                        actionLabel = "Shift to P",
-                                        onAction = { viewModel.toggleMotionState() },
-                                    )
-                                }
-
-                                Row(
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 8.dp, vertical = 6.dp),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                ) {
-                                    listOf(PanelId.LEFT, PanelId.RIGHT).forEach { panelId ->
-                                        DualStackPanel(
-                                            panelId = panelId,
-                                            state = sessionState,
-                                            uiState = uiState,
-                                            liveAlbumArt = liveAlbumArt,
-                                            platformStyle = platformStyle,
-                                            isManaging = uiState.managingPanel == panelId,
-                                            showSwipeHints = uiState.showSwipeHints,
-                                            onSwipeUp = { viewModel.swipePanel(panelId, directionUp = true) },
-                                            onSwipeDown = { viewModel.swipePanel(panelId, directionUp = false) },
-                                            onJumpIndex = { idx -> viewModel.jumpPanelToIndex(panelId, idx) },
-                                            onToggleManage = { viewModel.toggleManagePanel(panelId) },
-                                            onAddWidget = { wid -> viewModel.addWidgetToPanel(panelId, wid) },
-                                            onRemoveWidget = { wid -> viewModel.removeWidgetFromPanel(panelId, wid) },
-                                            onReorderWidget = { wid, delta -> viewModel.reorderWidgetInPanel(panelId, wid, delta) },
-                                            widgetCallbacks = widgetCallbacks,
+                                    // Draggable proportional resize divider (double-tap resets to 50/50)
+                                    Box(
+                                        modifier = Modifier
+                                            .width(dividerWidth)
+                                            .fillMaxHeight()
+                                            .pointerInput(availablePx) {
+                                                detectHorizontalDragGestures(
+                                                    onDragStart = { isDraggingSplit = true },
+                                                    onDragEnd = {
+                                                        isDraggingSplit = false
+                                                        viewModel.persistLeftPanelRatio()
+                                                    },
+                                                    onDragCancel = {
+                                                        isDraggingSplit = false
+                                                        viewModel.persistLeftPanelRatio()
+                                                    },
+                                                ) { change, dragAmount ->
+                                                    change.consume()
+                                                    viewModel.updateLeftPanelRatio(latestRatio + dragAmount / availablePx)
+                                                }
+                                            }
+                                            .pointerInput(Unit) {
+                                                detectTapGestures(
+                                                    onDoubleTap = { viewModel.resetSplitRatio() },
+                                                )
+                                            },
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Box(
                                             modifier = Modifier
-                                                .weight(1f)
-                                                .fillMaxSize(),
+                                                .width(if (isDraggingSplit) 5.dp else 4.dp)
+                                                .height(if (isDraggingSplit) 76.dp else 52.dp)
+                                                .clip(RoundedCornerShape(999.dp))
+                                                .background(
+                                                    if (isDraggingSplit) platformStyle.accent else palette.muted.copy(alpha = 0.55f),
+                                                ),
+                                        )
+                                    }
+
+                                    DualStackPanel(
+                                        panelId = PanelId.RIGHT,
+                                        state = sessionState,
+                                        uiState = uiState,
+                                        liveAlbumArt = liveAlbumArt,
+                                        platformStyle = platformStyle,
+                                        isManaging = uiState.managingPanel == PanelId.RIGHT,
+                                        showSwipeHints = uiState.showSwipeHints,
+                                        onSwipeUp = { viewModel.swipePanel(PanelId.RIGHT, directionUp = true) },
+                                        onSwipeDown = { viewModel.swipePanel(PanelId.RIGHT, directionUp = false) },
+                                        onJumpIndex = { idx -> viewModel.jumpPanelToIndex(PanelId.RIGHT, idx) },
+                                        onToggleManage = { viewModel.toggleManagePanel(PanelId.RIGHT) },
+                                        onAddWidget = { wid -> viewModel.addWidgetToPanel(PanelId.RIGHT, wid) },
+                                        onRemoveWidget = { wid -> viewModel.removeWidgetFromPanel(PanelId.RIGHT, wid) },
+                                        onReorderWidget = { wid, delta -> viewModel.reorderWidgetInPanel(PanelId.RIGHT, wid, delta) },
+                                        widgetCallbacks = widgetCallbacks,
+                                        modifier = Modifier
+                                            .weight(rightRatio)
+                                            .fillMaxSize(),
+                                    )
+                                }
+
+                                if (isDraggingSplit) {
+                                    val leftPct = (leftRatio * 100f).roundToInt()
+                                    val rightPct = 100 - leftPct
+                                    Surface(
+                                        color = palette.surface.copy(alpha = 0.96f),
+                                        shape = RoundedCornerShape(999.dp),
+                                        border = BorderStroke(1.dp, platformStyle.accent),
+                                        modifier = Modifier
+                                            .align(Alignment.TopCenter)
+                                            .padding(top = 10.dp),
+                                    ) {
+                                        Text(
+                                            text = "$leftPct%  |  $rightPct%  ·  Double-tap divider for 50/50",
+                                            color = palette.text,
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
                                         )
                                     }
                                 }
@@ -292,17 +439,6 @@ fun HeadUnitApp(viewModel: HeadUnitViewModel = viewModel()) {
                         }
                     }
                 }
-
-                BottomVehicleBar(
-                    state = sessionState,
-                    activeModuleId = bridgeState.activeModuleId,
-                    onAdjustDriverTemp = { viewModel.adjustDriverTemp(it) },
-                    onAdjustPassengerTemp = { viewModel.adjustPassengerTemp(it) },
-                    onToggleMotion = { viewModel.toggleMotionState() },
-                    onCycleFan = { viewModel.cycleFanLevel() },
-                    onToggleTheme = { viewModel.toggleTheme() },
-                    onOpenDevDrawer = { viewModel.toggleDevDrawer() },
-                )
             }
 
             if (uiState.voiceOverlayVisible) {
@@ -314,7 +450,7 @@ fun HeadUnitApp(viewModel: HeadUnitViewModel = viewModel()) {
                     onClose = { viewModel.closeVoiceOverlay() },
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
-                        .padding(start = 76.dp, end = 16.dp, bottom = 54.dp)
+                        .padding(start = 76.dp, end = 16.dp, bottom = 16.dp)
                         .fillMaxWidth(),
                 )
             }

@@ -125,6 +125,7 @@ data class WidgetActionCallbacks(
     val onRequestLocationPermission: () -> Unit,
     val onRequestCalendarPermission: () -> Unit,
     val onOpenNotificationAccess: () -> Unit,
+    val onLaunchMediaApp: (String?) -> Unit,
 )
 
 fun turnIconFor(direction: TurnDirection): ImageVector = when (direction) {
@@ -173,6 +174,7 @@ fun WidgetBodyContent(
             onNextTrack = callbacks.onNextTrack,
             onSelectTrack = callbacks.onSelectTrack,
             onOpenNotificationAccess = callbacks.onOpenNotificationAccess,
+            onLaunchMediaApp = callbacks.onLaunchMediaApp,
         )
 
         WidgetId.COMMS_HUB -> CommsHubWidget(
@@ -259,12 +261,13 @@ private fun NavMapWidget(
         }
     }
 
-    Box(
+    BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
             .clip(RoundedCornerShape(14.dp))
             .border(1.dp, palette.border, RoundedCornerShape(14.dp)),
     ) {
+        val narrowMap = maxWidth < 275.dp
         // Real Live OpenStreetMap View (unobstructed center, supports multi-stop polylines + numbered stop pins)
         AndroidView(
             factory = { mapView },
@@ -424,8 +427,10 @@ private fun NavMapWidget(
                     }
                 }
 
-                // Compact Speed Pill
-                SpeedPill(speedMph = nav.speedMph, gpsActive = nav.gpsActive)
+                // Compact Speed Pill (hide in extra-narrow active turn mode to keep instructions legible)
+                if (!narrowMap) {
+                    SpeedPill(speedMph = nav.speedMph, gpsActive = nav.gpsActive)
+                }
             }
         } else {
             // Free-Drive Map Mode (NO San Francisco demo card covering the live map!)
@@ -501,41 +506,65 @@ private fun NavMapWidget(
                     .padding(6.dp)
                     .align(Alignment.BottomCenter),
             ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    Text(
-                        text = if (activeTbt.arrived) "Trip complete" else "$etaStr · $distStr$stopLabel",
-                        color = palette.text,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f),
-                    )
-                    CompactMapChip("Turns", palette.surfaceAlt, palette.text, onClick = onToggleTurnList)
-                    CompactMapChip("+ Stop", platformStyle.accent, Color.White, onClick = onOpenRoutePlanner)
-                    activeTbt.finalDestination?.let { dest ->
-                        Surface(
-                            color = palette.surfaceAlt,
-                            shape = RoundedCornerShape(8.dp),
-                            modifier = Modifier
-                                .size(26.dp)
-                                .clickable { onOpenExternalNavigation(dest.name) },
+                if (narrowMap) {
+                    Column(
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Text(
+                            text = if (activeTbt.arrived) "Trip complete" else "$etaStr · $distStr$stopLabel",
+                            color = palette.text,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(
-                                    Icons.AutoMirrored.Rounded.OpenInNew,
-                                    contentDescription = "Open in Maps app",
-                                    tint = palette.text,
-                                    modifier = Modifier.size(14.dp),
-                                )
-                            }
+                            CompactMapChip("Turns", palette.surfaceAlt, palette.text, onClick = onToggleTurnList)
+                            CompactMapChip("+ Stop", platformStyle.accent, Color.White, onClick = onOpenRoutePlanner)
+                            CompactMapChip("End", Color(0xFFEF4444), Color.White, onClick = onClearLiveRoute)
                         }
                     }
-                    CompactMapChip("End", Color(0xFFEF4444), Color.White, onClick = onClearLiveRoute)
+                } else {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Text(
+                            text = if (activeTbt.arrived) "Trip complete" else "$etaStr · $distStr$stopLabel",
+                            color = palette.text,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
+                        )
+                        CompactMapChip("Turns", palette.surfaceAlt, palette.text, onClick = onToggleTurnList)
+                        CompactMapChip("+ Stop", platformStyle.accent, Color.White, onClick = onOpenRoutePlanner)
+                        activeTbt.finalDestination?.let { dest ->
+                            Surface(
+                                color = palette.surfaceAlt,
+                                shape = RoundedCornerShape(8.dp),
+                                modifier = Modifier
+                                    .size(26.dp)
+                                    .clickable { onOpenExternalNavigation(dest.name) },
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        Icons.AutoMirrored.Rounded.OpenInNew,
+                                        contentDescription = "Open in Maps app",
+                                        tint = palette.text,
+                                        modifier = Modifier.size(14.dp),
+                                    )
+                                }
+                            }
+                        }
+                        CompactMapChip("End", Color(0xFFEF4444), Color.White, onClick = onClearLiveRoute)
+                    }
                 }
             }
         } else {
@@ -558,7 +587,12 @@ private fun NavMapWidget(
                         horizontalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
                         Icon(Icons.Rounded.AddLocationAlt, contentDescription = null, tint = Color.White, modifier = Modifier.size(14.dp))
-                        Text("Navigate / Stops", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                        Text(
+                            text = if (narrowMap) "Navigate" else "Navigate / Stops",
+                            color = Color.White,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                        )
                     }
                 }
 
@@ -679,30 +713,49 @@ private fun MediaPlayerWidget(
     onNextTrack: () -> Unit,
     onSelectTrack: (Int) -> Unit,
     onOpenNotificationAccess: () -> Unit,
+    onLaunchMediaApp: (String?) -> Unit,
 ) {
     val palette = LocalAutomotivePalette.current
     val media = state.media
     val track = media.currentTrack
 
     val isLive = media.isLiveSession && !media.liveTitle.isNullOrBlank()
-    val displayTitle = if (isLive) media.liveTitle!! else track.title
-    val displayArtist = if (isLive) {
-        listOfNotNull(media.liveArtist, media.liveAlbum?.takeIf { it.isNotBlank() }).joinToString(" · ")
-    } else {
-        "${track.artist} · ${track.album}"
+    val displayTitle = when {
+        isLive -> media.liveTitle!!
+        uiState.systemMusicActive -> "Playing on Device"
+        else -> track.title
     }
-    val displaySource = if (isLive) (media.liveAppName ?: "Live Media") else platformStyle.mediaLabel
-    val isPlaying = if (isLive) media.liveIsPlaying else media.isPlaying
+    val displayArtist = when {
+        isLive -> listOfNotNull(media.liveArtist, media.liveAlbum?.takeIf { it.isNotBlank() }).joinToString(" · ")
+        uiState.systemMusicActive -> "Media keys active · Grant access for track info"
+        else -> "${track.artist} · ${track.album}"
+    }
+    val displaySource = when {
+        isLive -> media.liveAppName ?: "Live Media"
+        uiState.systemMusicActive -> "Device Audio"
+        else -> platformStyle.mediaLabel
+    }
+    val isPlaying = when {
+        isLive -> media.liveIsPlaying
+        uiState.systemMusicActive -> true
+        else -> media.isPlaying
+    }
     val durationSec = if (isLive) media.liveDurationSec else track.durationSec
     val elapsedSec = if (isLive) media.liveElapsedSec else media.elapsedSec
     val progress = if (durationSec > 0) (elapsedSec.toFloat() / durationSec).coerceIn(0f, 1f) else 0f
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-        // Adapt sizes to compact phone-landscape card height (< 235dp) so nothing clips!
+        // Adapt sizes to both compact height (< 235dp) and narrow resized panel width (< 250dp)
         val compact = maxHeight < 235.dp
-        val artSize = if (compact) 46.dp else 64.dp
-        val skipSize = if (compact) 38.dp else 44.dp
-        val playSize = if (compact) 44.dp else 54.dp
+        val narrow = maxWidth < 250.dp
+        val artSize = when {
+            narrow -> 40.dp
+            compact -> 46.dp
+            else -> 64.dp
+        }
+        val skipSize = if (compact || narrow) 36.dp else 44.dp
+        val playSize = if (compact || narrow) 44.dp else 54.dp
+        val btnGap = if (narrow) 10.dp else 16.dp
 
         Column(
             modifier = Modifier.fillMaxSize(),
@@ -710,7 +763,7 @@ private fun MediaPlayerWidget(
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                horizontalArrangement = Arrangement.spacedBy(if (narrow) 8.dp else 10.dp),
             ) {
                 if (isLive && liveAlbumArt != null) {
                     Image(
@@ -761,15 +814,16 @@ private fun MediaPlayerWidget(
                             fontWeight = FontWeight.SemiBold,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false),
                         )
-                        if (isLive) {
+                        if (isLive || uiState.systemMusicActive) {
                             LiveStatusPill(isLive = true, liveLabel = "LIVE", sampleLabel = "")
                         }
                     }
                     Text(
                         text = displayTitle,
                         color = palette.text,
-                        fontSize = if (compact) 14.sp else 16.sp,
+                        fontSize = if (compact || narrow) 13.sp else 16.sp,
                         fontWeight = FontWeight.SemiBold,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -777,7 +831,7 @@ private fun MediaPlayerWidget(
                     Text(
                         text = displayArtist,
                         color = palette.muted,
-                        fontSize = 12.sp,
+                        fontSize = if (narrow) 11.sp else 12.sp,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
@@ -833,7 +887,7 @@ private fun MediaPlayerWidget(
                 ) {
                     Icon(Icons.Rounded.SkipPrevious, contentDescription = "Previous track", tint = palette.text, modifier = Modifier.size(20.dp))
                 }
-                Spacer(Modifier.width(16.dp))
+                Spacer(Modifier.width(btnGap))
                 IconButton(
                     onClick = onTogglePlay,
                     modifier = Modifier
@@ -848,7 +902,7 @@ private fun MediaPlayerWidget(
                         modifier = Modifier.size(24.dp),
                     )
                 }
-                Spacer(Modifier.width(16.dp))
+                Spacer(Modifier.width(btnGap))
                 IconButton(
                     onClick = onNextTrack,
                     modifier = Modifier
@@ -861,62 +915,162 @@ private fun MediaPlayerWidget(
             }
 
             if (!uiState.hasNotificationAccess) {
-                Surface(
-                    color = palette.surfaceAlt,
-                    shape = RoundedCornerShape(9.dp),
-                    border = BorderStroke(1.dp, palette.border),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable(onClick = onOpenNotificationAccess),
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
+                    Surface(
+                        color = palette.surfaceAlt,
+                        shape = RoundedCornerShape(9.dp),
+                        border = BorderStroke(1.dp, palette.border),
+                        modifier = Modifier
+                            .weight(1f)
+                            .clickable(onClick = onOpenNotificationAccess),
                     ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = if (narrow) "Live Titles" else "Enable Live Track Info",
+                                color = palette.muted,
+                                fontSize = 11.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f),
+                            )
+                            Spacer(Modifier.width(4.dp))
+                            Text("Enable", color = platformStyle.accent, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+
+                    Surface(
+                        color = Color(0xFFD93025),
+                        shape = RoundedCornerShape(9.dp),
+                        modifier = Modifier.clickable { onLaunchMediaApp(null) },
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Text(
+                                text = "YT Music",
+                                color = Color.White,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                            Icon(
+                                Icons.AutoMirrored.Rounded.OpenInNew,
+                                contentDescription = "Open YouTube Music",
+                                tint = Color.White,
+                                modifier = Modifier.size(12.dp),
+                            )
+                        }
+                    }
+                }
+            } else if (isLive) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = if (narrow) displaySource else "Live control · $displaySource",
+                        color = palette.muted,
+                        fontSize = 12.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Surface(
+                        color = palette.surfaceAlt,
+                        shape = RoundedCornerShape(8.dp),
+                        border = BorderStroke(1.dp, palette.border),
+                        modifier = Modifier.clickable { onLaunchMediaApp(uiState.activeMediaPackageName) },
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Text(
+                                text = if (uiState.activeMediaPackageName == "com.google.android.apps.youtube.music") {
+                                    "YT Music"
+                                } else {
+                                    "Open App"
+                                },
+                                color = palette.text,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                            Icon(
+                                Icons.AutoMirrored.Rounded.OpenInNew,
+                                contentDescription = "Open active media app",
+                                tint = palette.muted,
+                                modifier = Modifier.size(12.dp),
+                            )
+                        }
+                    }
+                }
+            } else {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Surface(
+                        color = Color(0xFFD93025),
+                        shape = RoundedCornerShape(8.dp),
+                        modifier = Modifier.clickable { onLaunchMediaApp(null) },
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Text("YT Music", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                            Icon(
+                                Icons.AutoMirrored.Rounded.OpenInNew,
+                                contentDescription = "Launch YouTube Music",
+                                tint = Color.White,
+                                modifier = Modifier.size(12.dp),
+                            )
+                        }
+                    }
+
+                    if (!narrow) {
+                        media.tracks.take(2).forEachIndexed { idx, candidate ->
+                            val selected = idx == media.currentTrackIndex
+                            Surface(
+                                color = if (selected) platformStyle.mediaAccent else palette.surfaceAlt,
+                                shape = RoundedCornerShape(8.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clickable { onSelectTrack(idx) },
+                            ) {
+                                Text(
+                                    text = candidate.title,
+                                    color = if (selected) Color.White else palette.muted,
+                                    fontSize = 11.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 5.dp),
+                                )
+                            }
+                        }
+                    } else {
                         Text(
-                            text = "Connect Spotify / YouTube Music",
+                            text = "Tap ▶ to resume",
                             color = palette.muted,
-                            fontSize = 12.sp,
+                            fontSize = 11.sp,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f),
                         )
-                        Spacer(Modifier.width(6.dp))
-                        Text("Enable", color = platformStyle.accent, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                    }
-                }
-            } else if (isLive) {
-                Text(
-                    text = "Live control · $displaySource",
-                    color = palette.muted,
-                    fontSize = 12.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            } else {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(5.dp),
-                ) {
-                    media.tracks.forEachIndexed { idx, candidate ->
-                        val selected = idx == media.currentTrackIndex
-                        Surface(
-                            color = if (selected) platformStyle.mediaAccent else palette.surfaceAlt,
-                            shape = RoundedCornerShape(8.dp),
-                            modifier = Modifier
-                                .weight(1f)
-                                .clickable { onSelectTrack(idx) },
-                        ) {
-                            Text(
-                                text = candidate.title,
-                                color = if (selected) Color.White else palette.muted,
-                                fontSize = 11.sp,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 5.dp),
-                            )
-                        }
                     }
                 }
             }

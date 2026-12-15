@@ -7,6 +7,9 @@ import android.media.MediaMetadata
 import android.media.session.MediaController
 import android.media.session.MediaSessionManager
 import android.media.session.PlaybackState
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import com.universalbridge.automotive.core.model.QuickMessage
@@ -16,55 +19,61 @@ import java.time.format.DateTimeFormatter
 import java.util.Locale
 
 /**
- * Android [NotificationListenerService] that powers two live head-unit feeds
- * once the user grants Notification Access:
- * 1. Live Now Playing metadata & real transport controls via [MediaSessionManager].
- * 2. Live incoming messaging notifications & [android.app.RemoteInput] quick replies.
+ * Android [NotificationListenerService] powering live media controls (YouTube Music,
+ * Spotify, Apple Music, Audible, etc.) and live incoming message quick replies.
+ *
+ * Monitors ALL active [MediaController] sessions simultaneously so switching from
+ * a paused app or starting YouTube Music immediately updates the Now Playing widget.
  */
 class BridgeNotificationListenerService : NotificationListenerService() {
+    private val mainHandler = Handler(Looper.getMainLooper())
     private var mediaSessionManager: MediaSessionManager? = null
-    private var activeController: MediaController? = null
-
-    private val controllerCallback = object : MediaController.Callback() {
-        override fun onMetadataChanged(metadata: MediaMetadata?) {
-            publishActiveController(activeController)
-        }
-
-        override fun onPlaybackStateChanged(state: PlaybackState?) {
-            publishActiveController(activeController)
-        }
-    }
+    private val watchedControllers = mutableListOf<Pair<MediaController, MediaController.Callback>>()
 
     private val sessionsChangedListener =
         MediaSessionManager.OnActiveSessionsChangedListener { controllers ->
-            bindBestController(controllers.orEmpty())
+            syncControllers(controllers.orEmpty())
         }
 
     override fun onListenerConnected() {
         super.onListenerConnected()
-        LiveMediaCommsHub.setListenerConnected(true)
+        LiveMediaCommsHub.attachService(this)
         setupMediaSessionMonitoring()
         refreshActiveMessages()
     }
 
     override fun onListenerDisconnected() {
         teardownMediaSessionMonitoring()
-        LiveMediaCommsHub.setListenerConnected(false)
+        LiveMediaCommsHub.attachService(null)
         super.onListenerDisconnected()
     }
 
     override fun onDestroy() {
         teardownMediaSessionMonitoring()
-        LiveMediaCommsHub.setListenerConnected(false)
+        LiveMediaCommsHub.attachService(null)
         super.onDestroy()
     }
 
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
         refreshActiveMessages()
+        // Media apps (including YouTube Music) post/update media notifications when playback begins
+        val isMediaNotif = sbn?.notification?.extras?.containsKey(Notification.EXTRA_MEDIA_SESSION) == true ||
+            sbn?.packageName in PREFERRED_MUSIC_PACKAGES
+        if (isMediaNotif) {
+            mainHandler.post { refreshMediaSessions() }
+        }
     }
 
     override fun onNotificationRemoved(sbn: StatusBarNotification?) {
         refreshActiveMessages()
+        mainHandler.post { refreshMediaSessions() }
+    }
+
+    fun refreshAll() {
+        mainHandler.post {
+            refreshMediaSessions()
+            refreshActiveMessages()
+        }
     }
 
     private fun setupMediaSessionMonitoring() {
@@ -72,77 +81,139 @@ class BridgeNotificationListenerService : NotificationListenerService() {
         mediaSessionManager = manager
         val component = ComponentName(this, BridgeNotificationListenerService::class.java)
         runCatching {
-            manager.addOnActiveSessionsChangedListener(sessionsChangedListener, component)
-            val current = manager.getActiveSessions(component)
-            bindBestController(current)
+            manager.addOnActiveSessionsChangedListener(sessionsChangedListener, component, mainHandler)
+            syncControllers(manager.getActiveSessions(component))
+        }
+    }
+
+    private fun refreshMediaSessions() {
+        val manager = mediaSessionManager
+            ?: (getSystemService(Context.MEDIA_SESSION_SERVICE) as? MediaSessionManager)
+            ?: return
+        mediaSessionManager = manager
+        val component = ComponentName(this, BridgeNotificationListenerService::class.java)
+        runCatching {
+            syncControllers(manager.getActiveSessions(component))
         }
     }
 
     private fun teardownMediaSessionMonitoring() {
+        clearWatchedControllers()
         runCatching {
-            activeController?.unregisterCallback(controllerCallback)
             mediaSessionManager?.removeOnActiveSessionsChangedListener(sessionsChangedListener)
         }
-        activeController = null
     }
 
-    private fun bindBestController(controllers: List<MediaController>) {
-        activeController?.let { runCatching { it.unregisterCallback(controllerCallback) } }
-
-        // Prefer a currently playing controller, otherwise the first active media session
-        val best = controllers.firstOrNull {
-            it.playbackState?.state == PlaybackState.STATE_PLAYING
-        } ?: controllers.firstOrNull()
-
-        activeController = best
-        if (best != null) {
-            runCatching { best.registerCallback(controllerCallback) }
+    private fun clearWatchedControllers() {
+        watchedControllers.forEach { (controller, callback) ->
+            runCatching { controller.unregisterCallback(callback) }
         }
-        publishActiveController(best)
+        watchedControllers.clear()
     }
 
-    private fun publishActiveController(controller: MediaController?) {
-        if (controller == null) {
-            LiveMediaCommsHub.updateMedia(null, null)
-            return
+    private fun syncControllers(controllers: List<MediaController>) {
+        clearWatchedControllers()
+
+        for (controller in controllers) {
+            val callback = object : MediaController.Callback() {
+                override fun onMetadataChanged(metadata: MediaMetadata?) {
+                    publishBestController()
+                }
+
+                override fun onPlaybackStateChanged(state: PlaybackState?) {
+                    publishBestController()
+                }
+
+                override fun onSessionDestroyed() {
+                    refreshMediaSessions()
+                }
+            }
+            runCatching {
+                controller.registerCallback(callback, mainHandler)
+                watchedControllers += controller to callback
+            }
         }
-        val meta = controller.metadata
-        val playback = controller.playbackState
-        if (meta == null) {
-            LiveMediaCommsHub.updateMedia(null, null)
-            return
-        }
-        val title = meta.getString(MediaMetadata.METADATA_KEY_TITLE)
-            ?: meta.getString(MediaMetadata.METADATA_KEY_DISPLAY_TITLE)
-        if (title.isNullOrBlank()) {
+
+        publishBestController()
+    }
+
+    private fun publishBestController() {
+        val candidates = watchedControllers.map { it.first }
+        if (candidates.isEmpty()) {
             LiveMediaCommsHub.updateMedia(null, null)
             return
         }
 
-        val artist = meta.getString(MediaMetadata.METADATA_KEY_ARTIST)
-            ?: meta.getString(MediaMetadata.METADATA_KEY_ALBUM_ARTIST)
-            ?: "Unknown Artist"
-        val album = meta.getString(MediaMetadata.METADATA_KEY_ALBUM).orEmpty()
-        val durationMs = meta.getLong(MediaMetadata.METADATA_KEY_DURATION).coerceAtLeast(0L)
+        // Rank sessions: active playing/buffering > known music apps (YouTube Music, Spotify, etc.) > any session with metadata
+        val best = candidates.maxByOrNull { controller ->
+            val state = controller.playbackState?.state
+            val isPlaying = state == PlaybackState.STATE_PLAYING || state == PlaybackState.STATE_BUFFERING
+            val isPaused = state == PlaybackState.STATE_PAUSED
+            val hasTitle = !extractTitle(controller.metadata).isNullOrBlank()
+            val isPreferredMusicApp = controller.packageName in PREFERRED_MUSIC_PACKAGES
+
+            var score = 0
+            if (isPlaying) score += 100
+            else if (isPaused) score += 40
+            if (hasTitle) score += 30
+            if (isPreferredMusicApp) score += 20
+            score
+        }
+
+        if (best == null) {
+            LiveMediaCommsHub.updateMedia(null, null)
+            return
+        }
+
+        val meta = best.metadata
+        val playback = best.playbackState
+        val pkg = best.packageName
+        val appLabel = resolveAppLabel(pkg)
+        val rawTitle = extractTitle(meta)
+        val stateCode = playback?.state
+        val isPlaying = stateCode == PlaybackState.STATE_PLAYING || stateCode == PlaybackState.STATE_BUFFERING
+
+        // Keep session active during brief track transitions (e.g. YouTube Music skipping tracks)
+        if (rawTitle.isNullOrBlank() && !isPlaying && stateCode != PlaybackState.STATE_PAUSED) {
+            LiveMediaCommsHub.updateMedia(null, null)
+            return
+        }
+
+        val title = rawTitle?.takeIf { it.isNotBlank() } ?: "$appLabel (Ready)"
+        val artist = meta?.getString(MediaMetadata.METADATA_KEY_ARTIST)
+            ?: meta?.getString(MediaMetadata.METADATA_KEY_ALBUM_ARTIST)
+            ?: meta?.getString(MediaMetadata.METADATA_KEY_DISPLAY_SUBTITLE)
+            ?: appLabel
+        val album = meta?.getString(MediaMetadata.METADATA_KEY_ALBUM).orEmpty()
+        val durationMs = meta?.getLong(MediaMetadata.METADATA_KEY_DURATION)?.coerceAtLeast(0L) ?: 0L
         val positionMs = playback?.position?.coerceAtLeast(0L) ?: 0L
-        val art = meta.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART)
-            ?: meta.getBitmap(MediaMetadata.METADATA_KEY_ART)
-        val appLabel = resolveAppLabel(controller.packageName)
+        val updateTime = playback?.lastPositionUpdateTime?.takeIf { it > 0L } ?: SystemClock.elapsedRealtime()
+        val speed = playback?.playbackSpeed?.takeIf { it > 0f } ?: 1f
+        val art = meta?.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART)
+            ?: meta?.getBitmap(MediaMetadata.METADATA_KEY_ART)
+            ?: meta?.getBitmap(MediaMetadata.METADATA_KEY_DISPLAY_ICON)
 
         LiveMediaCommsHub.updateMedia(
-            controller = controller,
+            controller = best,
             snapshot = LiveMediaSnapshot(
+                packageName = pkg,
                 appName = appLabel,
                 title = title,
                 artist = artist,
                 album = album,
                 durationSec = (durationMs / 1000L).toInt(),
-                elapsedSec = (positionMs / 1000L).toInt(),
-                isPlaying = playback?.state == PlaybackState.STATE_PLAYING,
+                basePositionMs = positionMs,
+                positionUpdateElapsedRealtimeMs = updateTime,
+                playbackSpeed = speed,
+                isPlaying = isPlaying,
                 albumArt = art,
             ),
         )
     }
+
+    private fun extractTitle(meta: MediaMetadata?): String? =
+        meta?.getString(MediaMetadata.METADATA_KEY_TITLE)
+            ?: meta?.getString(MediaMetadata.METADATA_KEY_DISPLAY_TITLE)
 
     private fun refreshActiveMessages() {
         val active = runCatching { activeNotifications?.toList().orEmpty() }.getOrDefault(emptyList())
@@ -198,8 +269,24 @@ class BridgeNotificationListenerService : NotificationListenerService() {
         LiveMediaCommsHub.updateMessages(messages, replyTargets)
     }
 
-    private fun resolveAppLabel(pkg: String): String = runCatching {
+    private fun resolveAppLabel(pkg: String): String = KNOWN_APP_LABELS[pkg] ?: runCatching {
         val info = packageManager.getApplicationInfo(pkg, 0)
         packageManager.getApplicationLabel(info).toString()
     }.getOrElse { pkg.substringAfterLast('.') }
+
+    companion object {
+        private val KNOWN_APP_LABELS = mapOf(
+            "com.google.android.apps.youtube.music" to "YouTube Music",
+            "com.spotify.music" to "Spotify",
+            "com.apple.android.music" to "Apple Music",
+            "com.amazon.mp3" to "Amazon Music",
+            "com.pandora.android" to "Pandora",
+            "com.aspiro.tidal" to "TIDAL",
+            "com.soundcloud.android" to "SoundCloud",
+            "com.audible.application" to "Audible",
+            "com.google.android.youtube" to "YouTube",
+        )
+
+        private val PREFERRED_MUSIC_PACKAGES = KNOWN_APP_LABELS.keys
+    }
 }

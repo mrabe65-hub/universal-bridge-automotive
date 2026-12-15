@@ -56,7 +56,9 @@ data class HeadUnitUiState(
     val managingPanel: PanelId? = null,
     val wrapStackNavigation: Boolean = true,
     val showSwipeHints: Boolean = true,
+    val leftPanelRatio: Float = 0.5f,
     val autoGpsSpeedLockout: Boolean = true,
+    val activeMediaPackageName: String? = null,
     val voiceOverlayVisible: Boolean = false,
     val voiceStatusMessage: String = "Listening — choose a quick voice command",
     val devDrawerVisible: Boolean = false,
@@ -72,6 +74,7 @@ data class HeadUnitUiState(
     val hasCalendarPermission: Boolean = false,
     val hasBluetoothPermission: Boolean = false,
     val hasNotificationAccess: Boolean = false,
+    val systemMusicActive: Boolean = false,
     val weatherRefreshing: Boolean = false,
     val deviceTelemetry: LiveDeviceTelemetry = LiveDeviceTelemetry(85, "Wi-Fi", 4),
 )
@@ -121,6 +124,7 @@ class HeadUnitViewModel(application: Application) : AndroidViewModel(application
                 it.copy(
                     wrapStackNavigation = saved.wrapStackNavigation,
                     showSwipeHints = saved.showSwipeHints,
+                    leftPanelRatio = saved.leftPanelRatio.coerceIn(0.28f, 0.72f),
                 )
             }
 
@@ -132,10 +136,11 @@ class HeadUnitViewModel(application: Application) : AndroidViewModel(application
             connectDevice(initialDevice)
         }
 
-        // Observe live Now Playing media sessions from BridgeNotificationListenerService
+        // Observe live Now Playing media sessions (YouTube Music, Spotify, Apple Music, etc.)
         viewModelScope.launch {
             LiveMediaCommsHub.liveMedia.collect { snapshot ->
                 _liveAlbumArt.value = snapshot?.albumArt
+                _uiState.update { it.copy(activeMediaPackageName = snapshot?.packageName) }
                 if (snapshot != null) {
                     session.updateLiveMediaSession(
                         isLive = true,
@@ -144,7 +149,7 @@ class HeadUnitViewModel(application: Application) : AndroidViewModel(application
                         artist = snapshot.artist,
                         album = snapshot.album,
                         durationSec = snapshot.durationSec,
-                        elapsedSec = snapshot.elapsedSec,
+                        elapsedSec = snapshot.currentElapsedSec(),
                         isPlaying = snapshot.isPlaying,
                     )
                 } else {
@@ -181,10 +186,30 @@ class HeadUnitViewModel(application: Application) : AndroidViewModel(application
             var ticks = 0
             while (isActive) {
                 delay(1_000L)
-                if (!session.current.media.isLiveSession) {
+                val liveSnap = LiveMediaCommsHub.liveMedia.value
+                if (liveSnap != null) {
+                    if (liveSnap.isPlaying) {
+                        session.updateLiveMediaSession(
+                            isLive = true,
+                            appName = liveSnap.appName,
+                            title = liveSnap.title,
+                            artist = liveSnap.artist,
+                            album = liveSnap.album,
+                            durationSec = liveSnap.durationSec,
+                            elapsedSec = liveSnap.currentElapsedSec(),
+                            isPlaying = true,
+                        )
+                    }
+                } else {
                     session.advanceMediaSecond()
                 }
                 session.advanceCallSecond()
+                if (ticks % 3 == 0) {
+                    val sysMusic = LiveMediaCommsHub.isSystemMusicActive(appContext)
+                    if (_uiState.value.systemMusicActive != sysMusic) {
+                        _uiState.update { it.copy(systemMusicActive = sysMusic) }
+                    }
+                }
                 if (ticks % 15 == 0) {
                     _uiState.update { it.copy(deviceTelemetry = deviceStatusProvider.readTelemetry()) }
                 }
@@ -215,6 +240,7 @@ class HeadUnitViewModel(application: Application) : AndroidViewModel(application
             true
         }
         val hasNotif = LiveMediaCommsHub.isNotificationAccessEnabled(appContext)
+        val sysMusic = LiveMediaCommsHub.isSystemMusicActive(appContext)
 
         _uiState.update {
             it.copy(
@@ -222,6 +248,7 @@ class HeadUnitViewModel(application: Application) : AndroidViewModel(application
                 hasCalendarPermission = hasCal,
                 hasBluetoothPermission = hasBt,
                 hasNotificationAccess = hasNotif,
+                systemMusicActive = sysMusic,
                 deviceTelemetry = deviceStatusProvider.readTelemetry(),
             )
         }
@@ -241,8 +268,12 @@ class HeadUnitViewModel(application: Application) : AndroidViewModel(application
         }
 
         if (hasNotif) {
+            LiveMediaCommsHub.requestRefresh(appContext)
             val msgs = LiveMediaCommsHub.liveMessages.value
             session.updateLiveMessages(msgs, isLive = true)
+        } else if (sysMusic && !session.current.media.isLiveSession && !session.current.media.isPlaying) {
+            // Sync fallback play/pause icon if YouTube Music or another player is already playing audio
+            session.togglePlayback()
         }
     }
 
@@ -888,20 +919,38 @@ class HeadUnitViewModel(application: Application) : AndroidViewModel(application
         if (focusNav) focusWidget(WidgetId.NAV_MAP, PanelId.LEFT)
     }
 
+    fun updateLeftPanelRatio(ratio: Float) {
+        _uiState.update { it.copy(leftPanelRatio = ratio.coerceIn(0.28f, 0.72f)) }
+    }
+
+    fun persistLeftPanelRatio() {
+        val ratio = _uiState.value.leftPanelRatio
+        viewModelScope.launch { preferences.saveLeftPanelRatio(ratio) }
+    }
+
+    fun resetSplitRatio() {
+        updateLeftPanelRatio(0.5f)
+        persistLeftPanelRatio()
+    }
+
     fun togglePlayback() {
-        if (!session.current.media.isLiveSession || !LiveMediaCommsHub.togglePlayPause()) {
+        // Dispatch to active YouTube Music / MediaSession, or system AudioManager media keys
+        LiveMediaCommsHub.togglePlayPause(appContext)
+        if (!session.current.media.isLiveSession) {
             session.togglePlayback()
         }
     }
 
     fun nextTrack() {
-        if (!session.current.media.isLiveSession || !LiveMediaCommsHub.skipNext()) {
+        LiveMediaCommsHub.skipNext(appContext)
+        if (!session.current.media.isLiveSession) {
             session.nextTrack()
         }
     }
 
     fun previousTrack() {
-        if (!session.current.media.isLiveSession || !LiveMediaCommsHub.skipPrevious()) {
+        LiveMediaCommsHub.skipPrevious(appContext)
+        if (!session.current.media.isLiveSession) {
             session.previousTrack()
         }
     }
