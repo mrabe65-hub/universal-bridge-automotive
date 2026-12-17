@@ -76,6 +76,10 @@ data class HeadUnitUiState(
     val hasBluetoothPermission: Boolean = false,
     val hasNotificationAccess: Boolean = false,
     val systemMusicActive: Boolean = false,
+    val isNavVoiceDucking: Boolean = false,
+    val customReplyVisible: Boolean = false,
+    val customReplyDraft: String = "",
+    val customReplyTargetMessageId: String? = null,
     val weatherRefreshing: Boolean = false,
     val deviceTelemetry: LiveDeviceTelemetry = LiveDeviceTelemetry(85, "Wi-Fi", 4),
 )
@@ -136,6 +140,13 @@ class HeadUnitViewModel(application: Application) : AndroidViewModel(application
             _uiState.update { it.copy(discoveredHardware = physical) }
             val initialDevice = physical.firstOrNull() ?: SampleDevices.pixel9Pro
             connectDevice(initialDevice)
+        }
+
+        // Reflect active 20% music ducking while navigation voice guidance is speaking
+        viewModelScope.launch {
+            voiceSpeaker.isDuckingMusic.collect { ducking ->
+                _uiState.update { it.copy(isNavVoiceDucking = ducking) }
+            }
         }
 
         // Observe live Now Playing media sessions (YouTube Music, Spotify, Apple Music, etc.)
@@ -296,12 +307,13 @@ class HeadUnitViewModel(application: Application) : AndroidViewModel(application
                 _uiState.update {
                     it.copy(
                         managingPanel = null,
+                        customReplyVisible = false,
                         mode = if (it.mode == WorkspaceMode.APPS) WorkspaceMode.SPLIT else it.mode,
                     )
                 }
                 bridgeManager.logCustomEvent(
                     LifecycleStage.SAFETY,
-                    "GPS detected movement (${fix.speedMph} mph) — NHTSA stack-edit lockout active",
+                    "GPS detected movement (${fix.speedMph} mph) — NHTSA stack & keyboard lockout active",
                 )
             }
 
@@ -734,17 +746,18 @@ class HeadUnitViewModel(application: Application) : AndroidViewModel(application
             _uiState.update {
                 it.copy(
                     managingPanel = null,
+                    customReplyVisible = false,
                     mode = if (it.mode == WorkspaceMode.APPS) WorkspaceMode.SPLIT else it.mode,
                 )
             }
             bridgeManager.logCustomEvent(
                 LifecycleStage.SAFETY,
-                "Shifted to Drive (42 mph) — NHTSA stack-edit lockout active",
+                "Shifted to Drive (42 mph) — NHTSA stack & keyboard lockout active",
             )
         } else {
             bridgeManager.logCustomEvent(
                 LifecycleStage.SAFETY,
-                "Shifted to Park (0 mph) — stack customization unlocked",
+                "Shifted to Park (0 mph) — stack editing & custom replies unlocked",
             )
         }
     }
@@ -876,19 +889,23 @@ class HeadUnitViewModel(application: Application) : AndroidViewModel(application
         _uiState.update { it.copy(voiceOverlayVisible = false) }
     }
 
+    fun findNearestGasStation() {
+        openRoutePlanner()
+        searchDestinations("Gas Station")
+    }
+
     fun executeVoiceCommand(command: String) {
         val assistant = bridgeState.value.lastSnapshot?.assistantName ?: "Vehicle Voice"
         session.triggerVoiceCommand(command, assistant)
         val status = when {
-            command.contains("EV Fast Charge", ignoreCase = true) -> {
+            command.contains("gas", ignoreCase = true) || command.contains("fuel", ignoreCase = true) -> {
                 if (session.current.navigation.gpsActive) {
-                    openRoutePlanner()
-                    searchDestinations("EV Charging Station")
-                    "$assistant: Searching nearby EV chargers..."
+                    findNearestGasStation()
+                    "$assistant: Searching nearby gas stations..."
                 } else {
-                    session.selectRoute("supercharger")
+                    session.selectRoute("fuel-stop")
                     focusWidget(WidgetId.NAV_MAP, PanelId.LEFT)
-                    "$assistant: Rerouted to Harbor EV Fast Charge Hub."
+                    "$assistant: Rerouted to Shell Gas & Convenience."
                 }
             }
 
@@ -974,12 +991,63 @@ class HeadUnitViewModel(application: Application) : AndroidViewModel(application
     fun startOrToggleCall(contact: String) = session.startOrToggleCall(contact)
     fun endCall() = session.endCall()
 
-    fun sendQuickReply(reply: String, notificationKey: String? = null) {
-        if (notificationKey != null && LiveMediaCommsHub.sendQuickReply(appContext, notificationKey, reply)) {
-            bridgeManager.logCustomEvent(LifecycleStage.STACK, "Sent live quick reply via Android notification action")
-            session.sendQuickReply("Sent: \"$reply\"")
+    fun openCustomReply(messageId: String? = null) {
+        if (session.current.isMotionLocked) {
+            bridgeManager.logCustomEvent(
+                LifecycleStage.SAFETY,
+                "Custom keyboard reply locked while driving — shift to Park (P)",
+            )
+            return
+        }
+        val messages = session.current.communications.messages
+        val resolvedTarget = messageId
+            ?: _uiState.value.customReplyTargetMessageId?.takeIf { id -> messages.any { it.id == id } }
+            ?: messages.firstOrNull { it.canReply }?.id
+            ?: messages.firstOrNull()?.id
+        _uiState.update {
+            it.copy(
+                customReplyVisible = true,
+                customReplyTargetMessageId = resolvedTarget,
+            )
+        }
+    }
+
+    fun closeCustomReply() {
+        _uiState.update { it.copy(customReplyVisible = false) }
+    }
+
+    fun updateCustomReplyDraft(draft: String) {
+        _uiState.update { it.copy(customReplyDraft = draft) }
+    }
+
+    fun selectCustomReplyTarget(messageId: String) {
+        _uiState.update { it.copy(customReplyTargetMessageId = messageId) }
+    }
+
+    fun submitCustomReply() {
+        if (session.current.isMotionLocked) {
+            closeCustomReply()
+            return
+        }
+        val text = _uiState.value.customReplyDraft.trim()
+        if (text.isBlank()) return
+        val messages = session.current.communications.messages
+        val target = messages.firstOrNull { it.id == _uiState.value.customReplyTargetMessageId }
+            ?: messages.firstOrNull { it.canReply }
+            ?: messages.firstOrNull()
+        sendQuickReply(text, target?.notificationKey, target?.sender)
+        _uiState.update { it.copy(customReplyDraft = "", customReplyVisible = false) }
+    }
+
+    fun sendQuickReply(reply: String, notificationKey: String? = null, recipientName: String? = null) {
+        val cleaned = reply.trim()
+        if (cleaned.isBlank()) return
+        val toLabel = recipientName?.takeIf { it.isNotBlank() }?.let { " to $it" }.orEmpty()
+        if (notificationKey != null && LiveMediaCommsHub.sendQuickReply(appContext, notificationKey, cleaned)) {
+            bridgeManager.logCustomEvent(LifecycleStage.STACK, "Sent live reply$toLabel via Android notification action")
+            session.sendQuickReply("Sent$toLabel: \"$cleaned\"")
         } else {
-            session.sendQuickReply("Sent quick reply: \"$reply\"")
+            session.sendQuickReply("Replied$toLabel: \"$cleaned\"")
         }
     }
 

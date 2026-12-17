@@ -228,4 +228,27 @@ class TurnByTurnNavigationTest {
         store.clearTurnByTurnNavigation()
         assertTrue(store.current.navigation.plannedStops.isEmpty())
     }
+
+    @Test
+    fun `calculateDynamicMapZoom uses higher parked default and smoothly zooms out with speed`() {
+        val parked = TurnByTurnEngine.calculateDynamicMapZoom(speedMph = 0)
+        val city = TurnByTurnEngine.calculateDynamicMapZoom(speedMph = 25)
+        val arterial = TurnByTurnEngine.calculateDynamicMapZoom(speedMph = 45)
+        val highway = TurnByTurnEngine.calculateDynamicMapZoom(speedMph = 65)
+        val interstate = TurnByTurnEngine.calculateDynamicMapZoom(speedMph = 85)
+
+        assertEquals(17.5, parked, 0.01)
+        assertTrue(parked > city)
+        assertTrue(city > arterial)
+        assertTrue(arterial > highway)
+        assertTrue(highway > interstate)
+        assertTrue(interstate >= TurnByTurnEngine.MIN_HIGHWAY_MAP_ZOOM)
+
+        val approachingTurn = TurnByTurnEngine.calculateDynamicMapZoom(
+            speedMph = 45,
+            isNavigating = true,
+            nextManeuverDistanceMeters = 120.0,
+        )
+        assertTrue(approachingTurn > arterial)
+    }
 }

@@ -173,4 +173,13 @@ class LiveProvidersTest {
         val paused = playing.copy(isPlaying = false)
         assertEquals(30, paused.currentElapsedSec(nowElapsedRealtimeMs = 1_060_000L))
     }
+
+    @Test
+    fun `VoiceGuidanceSpeaker computeDuckedVolume scales music cleanly to 20 percent`() {
+        assertEquals(3, com.universalbridge.automotive.live.VoiceGuidanceSpeaker.computeDuckedVolume(15))
+        assertEquals(2, com.universalbridge.automotive.live.VoiceGuidanceSpeaker.computeDuckedVolume(10))
+        assertEquals(1, com.universalbridge.automotive.live.VoiceGuidanceSpeaker.computeDuckedVolume(5))
+        assertEquals(1, com.universalbridge.automotive.live.VoiceGuidanceSpeaker.computeDuckedVolume(1))
+        assertEquals(0, com.universalbridge.automotive.live.VoiceGuidanceSpeaker.computeDuckedVolume(0))
+    }
 }

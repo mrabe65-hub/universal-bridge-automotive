@@ -2,9 +2,9 @@ package com.universalbridge.automotive.ui.theme
 
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AcUnit
-import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.Cloud
+import androidx.compose.material.icons.rounded.LocalGasStation
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Navigation
 import androidx.compose.material.icons.rounded.Phone
@@ -108,7 +108,7 @@ fun widgetBadgeColor(widgetId: WidgetId, isIos: Boolean): Color = when (widgetId
     WidgetId.NAV_MAP -> if (isIos) Color(0xFF30D158) else Color(0xFF1E8E3E)
     WidgetId.MEDIA_PLAYER -> if (isIos) Color(0xFFFF375F) else Color(0xFFD93025)
     WidgetId.COMMS_HUB -> if (isIos) Color(0xFF34C759) else Color(0xFF1A73E8)
-    WidgetId.EV_TELEMETRY -> if (isIos) Color(0xFFFF9F0A) else Color(0xFFE37400)
+    WidgetId.VEHICLE_INFO -> if (isIos) Color(0xFFFF9F0A) else Color(0xFFE37400)
     WidgetId.CLIMATE_WIDGET -> if (isIos) Color(0xFF0A84FF) else Color(0xFF0284C7)
     WidgetId.WEATHER_ROAD -> if (isIos) Color(0xFF38BDF8) else Color(0xFF0E7490)
     WidgetId.CALENDAR_AGENDA -> if (isIos) Color(0xFFFF453A) else Color(0xFF0F766E)
@@ -118,7 +118,7 @@ fun widgetIcon(widgetId: WidgetId): ImageVector = when (widgetId) {
     WidgetId.NAV_MAP -> Icons.Rounded.Navigation
     WidgetId.MEDIA_PLAYER -> Icons.Rounded.MusicNote
     WidgetId.COMMS_HUB -> Icons.Rounded.Phone
-    WidgetId.EV_TELEMETRY -> Icons.Rounded.Bolt
+    WidgetId.VEHICLE_INFO -> Icons.Rounded.LocalGasStation
     WidgetId.CLIMATE_WIDGET -> Icons.Rounded.AcUnit
     WidgetId.WEATHER_ROAD -> Icons.Rounded.Cloud
     WidgetId.CALENDAR_AGENDA -> Icons.Rounded.CalendarMonth

@@ -95,21 +95,21 @@ class BridgeCoreTest {
     @Test
     fun `removing widget earlier in stack preserves active widget`() {
         val store = UnifiedSessionStore()
-        assertEquals(WidgetId.EV_TELEMETRY, store.swipePanelStack(PanelId.LEFT, directionUp = true))
+        assertEquals(WidgetId.VEHICLE_INFO, store.swipePanelStack(PanelId.LEFT, directionUp = true))
         assertTrue(store.removeWidgetFromStack(PanelId.LEFT, WidgetId.NAV_MAP))
 
         val left = store.current.leftStack
-        assertEquals(listOf(WidgetId.EV_TELEMETRY, WidgetId.WEATHER_ROAD), left.widgets)
+        assertEquals(listOf(WidgetId.VEHICLE_INFO, WidgetId.WEATHER_ROAD), left.widgets)
         assertEquals(0, left.activeIndex)
-        assertEquals(WidgetId.EV_TELEMETRY, left.activeWidget)
+        assertEquals(WidgetId.VEHICLE_INFO, left.activeWidget)
     }
 
     @Test
     fun `reordering stack preserves currently focused widget`() {
         val store = UnifiedSessionStore()
-        store.swipePanelStack(PanelId.LEFT, directionUp = true) // EV_TELEMETRY
+        store.swipePanelStack(PanelId.LEFT, directionUp = true) // VEHICLE_INFO
         assertTrue(store.reorderWidgetInStack(PanelId.LEFT, WidgetId.WEATHER_ROAD, -1))
-        assertEquals(WidgetId.EV_TELEMETRY, store.current.leftStack.activeWidget)
+        assertEquals(WidgetId.VEHICLE_INFO, store.current.leftStack.activeWidget)
     }
 
     @Test
@@ -135,10 +135,10 @@ class BridgeCoreTest {
 
         assertFalse(store.addWidgetToStack(PanelId.LEFT, WidgetId.CLIMATE_WIDGET))
         assertFalse(store.removeWidgetFromStack(PanelId.LEFT, WidgetId.WEATHER_ROAD))
-        assertFalse(store.reorderWidgetInStack(PanelId.LEFT, WidgetId.EV_TELEMETRY, -1))
+        assertFalse(store.reorderWidgetInStack(PanelId.LEFT, WidgetId.VEHICLE_INFO, -1))
         assertFalse(store.resetPanelStacks())
 
-        assertEquals(WidgetId.EV_TELEMETRY, store.swipePanelStack(PanelId.LEFT, directionUp = true))
+        assertEquals(WidgetId.VEHICLE_INFO, store.swipePanelStack(PanelId.LEFT, directionUp = true))
 
         store.setSpeedMph(0)
         assertFalse(store.current.isMotionLocked)
@@ -151,7 +151,7 @@ class BridgeCoreTest {
         val android = bridge.connectDevice(SampleDevices.pixel9Pro)
         assertEquals("AndroidAutoView", android.viewSnapshot.moduleId)
 
-        bridge.session.selectRoute("supercharger")
+        bridge.session.selectRoute("fuel-stop")
         bridge.session.nextTrack()
         bridge.session.adjustDriverTemp(-3)
         bridge.session.swipePanelStack(PanelId.LEFT, directionUp = true)
@@ -160,10 +160,27 @@ class BridgeCoreTest {
         val ios = bridge.connectDevice(SampleDevices.iphone16Pro)
         assertEquals("AndroidAutoView", ios.handoffFromModule)
         assertEquals("CarPlayView", ios.viewSnapshot.moduleId)
-        assertEquals("Harbor EV Fast Charge Hub", ios.viewSnapshot.destination)
+        assertEquals("Shell Gas & Convenience", ios.viewSnapshot.destination)
         assertEquals(67, ios.viewSnapshot.driverTempF)
-        assertEquals(WidgetId.EV_TELEMETRY, ios.viewSnapshot.leftStack.activeWidget)
+        assertEquals(WidgetId.VEHICLE_INFO, ios.viewSnapshot.leftStack.activeWidget)
         assertEquals(WidgetId.CLIMATE_WIDGET, ios.viewSnapshot.rightStack.activeWidget)
+    }
+
+    @Test
+    fun `gas vehicle telemetry updates RPM and instant MPG with speed and migrates legacy EV_TELEMETRY token`() {
+        val store = UnifiedSessionStore()
+        assertEquals(74, store.current.vehicle.fuelPercent)
+        assertEquals(750, store.current.vehicle.engineRpm)
+        assertTrue(store.current.communications.messages.size >= 6)
+
+        store.setSpeedMph(55)
+        assertTrue(store.current.vehicle.engineRpm > 2_000)
+        assertTrue(store.current.vehicle.instantMpg > 25.0)
+
+        assertEquals(
+            WidgetId.VEHICLE_INFO,
+            com.universalbridge.automotive.data.PreferencesRepository.decodeWidgetToken("EV_TELEMETRY"),
+        )
     }
 
     @Test

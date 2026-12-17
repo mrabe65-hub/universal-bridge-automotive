@@ -165,7 +165,7 @@ fun RoutePlannerOverlay(
 
                         // Nearby quick search chips
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
-                            listOf("Gas Station", "EV Charger", "Coffee", "Grocery").forEach { quick ->
+                            listOf("Gas Station", "Coffee", "Food", "Grocery").forEach { quick ->
                                 Surface(
                                     color = palette.surfaceAlt,
                                     shape = RoundedCornerShape(999.dp),

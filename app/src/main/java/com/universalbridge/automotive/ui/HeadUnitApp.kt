@@ -61,6 +61,7 @@ import com.universalbridge.automotive.core.model.PlatformType
 import com.universalbridge.automotive.core.model.WidgetId
 import com.universalbridge.automotive.ui.components.AppsDrawerScreen
 import com.universalbridge.automotive.ui.components.BridgeDevDrawer
+import com.universalbridge.automotive.ui.components.CustomReplyOverlay
 import com.universalbridge.automotive.ui.components.DualStackPanel
 import com.universalbridge.automotive.ui.components.LeftSideRail
 import com.universalbridge.automotive.ui.components.RoutePlannerOverlay
@@ -218,6 +219,7 @@ fun HeadUnitApp(viewModel: HeadUnitViewModel = viewModel()) {
             onSelectRoute = { id, focus -> viewModel.selectRoute(id, focus) },
             onRouteAgendaItem = { item -> viewModel.routeToAgendaItem(item) },
             onOpenRoutePlanner = { viewModel.openRoutePlanner() },
+            onFindGasStation = { viewModel.findNearestGasStation() },
             onToggleTurnList = { viewModel.toggleTurnList() },
             onToggleVoiceGuidance = { viewModel.toggleVoiceGuidance() },
             onClearLiveRoute = { viewModel.clearTurnByTurnNavigation() },
@@ -229,7 +231,8 @@ fun HeadUnitApp(viewModel: HeadUnitViewModel = viewModel()) {
             onCallContact = { contact -> viewModel.startOrToggleCall(contact) },
             onOpenDialer = openDialer,
             onEndCall = { viewModel.endCall() },
-            onSendQuickReply = { reply, key -> viewModel.sendQuickReply(reply, key) },
+            onSendQuickReply = { reply, key, sender -> viewModel.sendQuickReply(reply, key, sender) },
+            onOpenCustomReply = { messageId -> viewModel.openCustomReply(messageId) },
             onSetDriveMode = { mode -> viewModel.setDriveMode(mode) },
             onAdjustDriverTemp = { d -> viewModel.adjustDriverTemp(d) },
             onAdjustPassengerTemp = { d -> viewModel.adjustPassengerTemp(d) },
@@ -497,6 +500,21 @@ fun HeadUnitApp(viewModel: HeadUnitViewModel = viewModel()) {
                     route = activeTbt,
                     platformStyle = platformStyle,
                     onClose = { viewModel.closeTurnList() },
+                )
+            }
+
+            if (uiState.customReplyVisible) {
+                CustomReplyOverlay(
+                    messages = sessionState.communications.messages,
+                    selectedMessageId = uiState.customReplyTargetMessageId,
+                    draft = uiState.customReplyDraft,
+                    isMotionLocked = sessionState.isMotionLocked,
+                    platformStyle = platformStyle,
+                    onSelectTarget = { viewModel.selectCustomReplyTarget(it) },
+                    onDraftChange = { viewModel.updateCustomReplyDraft(it) },
+                    onSendCustom = { viewModel.submitCustomReply() },
+                    onSendPreset = { reply, key, sender -> viewModel.sendQuickReply(reply, key, sender) },
+                    onClose = { viewModel.closeCustomReply() },
                 )
             }
 

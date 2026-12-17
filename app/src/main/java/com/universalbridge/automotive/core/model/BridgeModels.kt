@@ -69,8 +69,8 @@ enum class WidgetId(
 ) {
     NAV_MAP("Navigation", "Maps", "Turn-by-turn route & live vector map"),
     MEDIA_PLAYER("Now Playing", "Media", "Unified audio player & track queue"),
-    COMMS_HUB("Phone & Messages", "Comms", "Hands-free calls & quick replies"),
-    EV_TELEMETRY("EV Telemetry", "EV Trip", "Range, charge state & drive mode"),
+    COMMS_HUB("Phone & Messages", "Comms", "Hands-free calls, text history & replies"),
+    VEHICLE_INFO("Vehicle & Fuel", "Fuel & Trip", "Fuel level, MPG, range, oil & engine temp"),
     CLIMATE_WIDGET("Cabin Climate", "Climate", "Dual-zone HVAC, seat heat & defrost"),
     WEATHER_ROAD("Weather & Road", "Weather", "Route conditions, wind & forecast"),
     CALENDAR_AGENDA("Up Next Agenda", "Agenda", "Scheduled stops with one-tap routing"),
@@ -288,9 +288,16 @@ data class VehicleState(
     val driverSeatHeat: Int = 1, // 0..3
     val defrostOn: Boolean = false,
     val driveMode: DriveMode = DriveMode.NORMAL,
-    val rangeMiles: Int = 248,
-    val chargePercent: Int = 81,
-    val efficiencyMiPerKwh: Double = 3.8,
+    val rangeMiles: Int = 342,
+    val fuelPercent: Int = 74,
+    val tankCapacityGallons: Double = 15.8,
+    val avgMpg: Double = 28.6,
+    val instantMpg: Double = 31.4,
+    val coolantTempF: Int = 194,
+    val oilLifePercent: Int = 68,
+    val tirePressurePsi: Int = 35,
+    val batteryVolts: Double = 14.2,
+    val engineRpm: Int = 750,
     val displayTheme: DisplayTheme = DisplayTheme.NIGHT,
 )
 

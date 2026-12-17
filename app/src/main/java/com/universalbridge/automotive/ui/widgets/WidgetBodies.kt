@@ -11,6 +11,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -23,6 +24,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -35,7 +38,10 @@ import androidx.compose.material.icons.rounded.AddLocationAlt
 import androidx.compose.material.icons.rounded.Call
 import androidx.compose.material.icons.rounded.CallEnd
 import androidx.compose.material.icons.rounded.Cloud
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Flag
+import androidx.compose.material.icons.rounded.LocalGasStation
+import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Merge
 import androidx.compose.material.icons.rounded.MyLocation
 import androidx.compose.material.icons.rounded.Pause
@@ -62,7 +68,9 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableDoubleStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -97,11 +105,26 @@ import org.osmdroid.views.MapView
 import org.osmdroid.views.overlay.Marker
 import org.osmdroid.views.overlay.Polyline
 import org.osmdroid.views.overlay.TilesOverlay
+import kotlin.math.abs
+
+val PRESET_QUICK_REPLIES = listOf(
+    "On my way!",
+    "Be there in 5 min",
+    "Be there in 15 min",
+    "Driving, call you soon",
+    "Running a little late",
+    "Sounds good",
+    "Yes",
+    "No, sorry",
+    "Just arrived",
+    "Can you call me?",
+)
 
 data class WidgetActionCallbacks(
     val onSelectRoute: (String, Boolean) -> Unit,
     val onRouteAgendaItem: (CalendarAgendaItem) -> Unit,
     val onOpenRoutePlanner: () -> Unit,
+    val onFindGasStation: () -> Unit,
     val onToggleTurnList: () -> Unit,
     val onToggleVoiceGuidance: () -> Unit,
     val onClearLiveRoute: () -> Unit,
@@ -113,7 +136,8 @@ data class WidgetActionCallbacks(
     val onCallContact: (String) -> Unit,
     val onOpenDialer: () -> Unit,
     val onEndCall: () -> Unit,
-    val onSendQuickReply: (String, String?) -> Unit,
+    val onSendQuickReply: (String, String?, String?) -> Unit,
+    val onOpenCustomReply: (String?) -> Unit,
     val onSetDriveMode: (DriveMode) -> Unit,
     val onAdjustDriverTemp: (Int) -> Unit,
     val onAdjustPassengerTemp: (Int) -> Unit,
@@ -184,14 +208,15 @@ fun WidgetBodyContent(
             onOpenDialer = callbacks.onOpenDialer,
             onEndCall = callbacks.onEndCall,
             onSendQuickReply = callbacks.onSendQuickReply,
+            onOpenCustomReply = callbacks.onOpenCustomReply,
             onOpenNotificationAccess = callbacks.onOpenNotificationAccess,
         )
 
-        WidgetId.EV_TELEMETRY -> EvTelemetryWidget(
+        WidgetId.VEHICLE_INFO -> GasVehicleWidget(
             state = state,
             platformStyle = platformStyle,
             onSetDriveMode = callbacks.onSetDriveMode,
-            onRouteCharger = callbacks.onOpenRoutePlanner,
+            onFindGasStation = callbacks.onFindGasStation,
         )
 
         WidgetId.CLIMATE_WIDGET -> ClimateWidget(
@@ -242,14 +267,29 @@ private fun NavMapWidget(
     val lat = nav.latitude ?: 37.8199
     val lon = nav.longitude ?: -122.4783
     var recenterTrigger by remember { mutableIntStateOf(0) }
+    var autoZoomEnabled by remember { mutableStateOf(true) }
+    var lastAppliedAutoZoom by remember { mutableDoubleStateOf(TurnByTurnEngine.DEFAULT_MAP_ZOOM) }
+
+    val dynamicZoom = TurnByTurnEngine.calculateDynamicMapZoom(
+        speedMph = nav.speedMph,
+        isNavigating = activeTbt != null,
+        nextManeuverDistanceMeters = activeTbt?.nextManeuverDistanceMeters,
+    )
 
     val mapView = remember(context) {
         MapView(context).apply {
             setTileSource(TileSourceFactory.MAPNIK)
             setMultiTouchControls(true)
             zoomController.setVisibility(CustomZoomButtonsController.Visibility.NEVER)
-            controller.setZoom(15.0)
+            controller.setZoom(TurnByTurnEngine.DEFAULT_MAP_ZOOM)
             controller.setCenter(GeoPoint(lat, lon))
+            setOnTouchListener { _, event ->
+                // Pause speed-based auto-zoom when user manually pinches; Recenter button re-enables it
+                if (event.pointerCount >= 2) {
+                    autoZoomEnabled = false
+                }
+                false
+            }
         }
     }
 
@@ -321,8 +361,18 @@ private fun NavMapWidget(
                 }
                 view.overlays.add(marker)
 
+                // 4. Higher default zoom + smooth automatic speed-responsive zoom out
+                val shouldAdjustZoom = autoZoomEnabled && abs(dynamicZoom - lastAppliedAutoZoom) >= 0.15
                 if (nav.gpsActive || recenterTrigger > 0) {
-                    view.controller.animateTo(point)
+                    if (autoZoomEnabled) {
+                        lastAppliedAutoZoom = dynamicZoom
+                        view.controller.animateTo(point, dynamicZoom, 650L)
+                    } else {
+                        view.controller.animateTo(point)
+                    }
+                } else if (shouldAdjustZoom) {
+                    lastAppliedAutoZoom = dynamicZoom
+                    view.controller.zoomTo(dynamicZoom, 650L)
                 }
                 view.invalidate()
             },
@@ -597,21 +647,23 @@ private fun NavMapWidget(
                 }
 
                 Surface(
-                    color = palette.surface.copy(alpha = 0.92f),
+                    color = if (!autoZoomEnabled) platformStyle.accent else palette.surface.copy(alpha = 0.92f),
                     shape = CircleShape,
                     border = BorderStroke(1.dp, palette.border),
                     modifier = Modifier
                         .size(32.dp)
                         .clickable {
+                            autoZoomEnabled = true
+                            lastAppliedAutoZoom = dynamicZoom
                             recenterTrigger += 1
-                            mapView.controller.animateTo(GeoPoint(lat, lon))
+                            mapView.controller.animateTo(GeoPoint(lat, lon), dynamicZoom, 650L)
                         },
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Icon(
                             Icons.Rounded.MyLocation,
-                            contentDescription = "Recenter map",
-                            tint = platformStyle.accent,
+                            contentDescription = "Recenter map & auto-zoom",
+                            tint = if (!autoZoomEnabled) Color.White else platformStyle.accent,
                             modifier = Modifier.size(17.dp),
                         )
                     }
@@ -816,7 +868,21 @@ private fun MediaPlayerWidget(
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f, fill = false),
                         )
-                        if (isLive || uiState.systemMusicActive) {
+                        if (uiState.isNavVoiceDucking) {
+                            Surface(
+                                color = Color(0x33F59E0B),
+                                shape = RoundedCornerShape(999.dp),
+                                border = BorderStroke(1.dp, Color(0x99F59E0B)),
+                            ) {
+                                Text(
+                                    text = "20% NAV",
+                                    color = Color(0xFFF59E0B),
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                )
+                            }
+                        } else if (isLive || uiState.systemMusicActive) {
                             LiveStatusPill(isLive = true, liveLabel = "LIVE", sampleLabel = "")
                         }
                     }
@@ -1085,23 +1151,31 @@ private fun CommsHubWidget(
     platformStyle: PlatformStyle,
     onOpenDialer: () -> Unit,
     onEndCall: () -> Unit,
-    onSendQuickReply: (String, String?) -> Unit,
+    onSendQuickReply: (String, String?, String?) -> Unit,
+    onOpenCustomReply: (String?) -> Unit,
     onOpenNotificationAccess: () -> Unit,
 ) {
     val palette = LocalAutomotivePalette.current
     val comms = state.communications
     val activeCall = comms.activeCallContact
-    val firstReplyableKey = comms.messages.firstOrNull { it.canReply }?.notificationKey
+    val isLocked = state.isMotionLocked
+
+    var selectedMessageId by remember { mutableStateOf<String?>(null) }
+    val selectedMessage = comms.messages.firstOrNull { it.id == selectedMessageId }
+        ?: comms.messages.firstOrNull { it.canReply }
+        ?: comms.messages.firstOrNull()
 
     Column(
         modifier = Modifier.fillMaxSize(),
-        verticalArrangement = Arrangement.SpaceBetween,
+        verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         if (activeCall != null) {
             Surface(
                 color = palette.surfaceAlt,
                 shape = RoundedCornerShape(14.dp),
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth(),
             ) {
                 Row(
                     modifier = Modifier.padding(12.dp),
@@ -1125,46 +1199,100 @@ private fun CommsHubWidget(
                 }
             }
         } else {
-            Column(
-                modifier = Modifier
-                    .weight(1f)
-                    .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
+            // Header: Live status + count + Enable Live Access link
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    LiveStatusPill(isLive = comms.messagesAreLive, liveLabel = "LIVE MESSAGES", sampleLabel = "SAMPLE MESSAGES")
-                    if (!uiState.hasNotificationAccess) {
-                        Text(
-                            text = "Enable Live Access",
-                            color = platformStyle.accent,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            modifier = Modifier.clickable(onClick = onOpenNotificationAccess),
-                        )
-                    }
+                val countSuffix = if (comms.messages.isNotEmpty()) " (${comms.messages.size})" else ""
+                LiveStatusPill(
+                    isLive = comms.messagesAreLive,
+                    liveLabel = "LIVE TEXTS$countSuffix",
+                    sampleLabel = "TEXTS$countSuffix",
+                )
+                if (!uiState.hasNotificationAccess) {
+                    Text(
+                        text = "Enable Live Access",
+                        color = platformStyle.accent,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.clickable(onClick = onOpenNotificationAccess),
+                    )
+                } else if (comms.messages.size > 2) {
+                    Text(
+                        text = "Scroll for older",
+                        color = palette.muted,
+                        fontSize = 11.sp,
+                    )
                 }
+            }
 
-                if (comms.messagesAreLive && comms.messages.isEmpty()) {
-                    Surface(color = palette.surfaceAlt, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth()) {
+            if (comms.lastMessageReply != null) {
+                Surface(
+                    color = Color(0x2210B981),
+                    shape = RoundedCornerShape(8.dp),
+                    border = BorderStroke(1.dp, Color(0x5510B981)),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(
+                        text = comms.lastMessageReply,
+                        color = Color(0xFF34D399),
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                    )
+                }
+            }
+
+            // Scrollable message history (shows ALL newer & older text messages)
+            if (comms.messagesAreLive && comms.messages.isEmpty()) {
+                Surface(
+                    color = palette.surfaceAlt,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth(),
+                ) {
+                    Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(10.dp)) {
                         Text(
                             text = "All caught up — new SMS, WhatsApp, or chat notifications will appear here.",
                             color = palette.muted,
                             fontSize = 12.sp,
-                            modifier = Modifier.padding(10.dp),
                         )
                     }
-                } else {
-                    comms.messages.take(2).forEachIndexed { idx, msg ->
-                        Surface(color = palette.surfaceAlt, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth()) {
-                            Column(modifier = Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                }
+            } else {
+                LazyColumn(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(5.dp),
+                ) {
+                    items(comms.messages, key = { it.id }) { msg ->
+                        val isSelected = msg.id == selectedMessage?.id
+                        Surface(
+                            color = palette.surfaceAlt,
+                            shape = RoundedCornerShape(11.dp),
+                            border = BorderStroke(
+                                width = if (isSelected) 1.5.dp else 1.dp,
+                                color = if (isSelected) platformStyle.accent else palette.border,
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { selectedMessageId = msg.id },
+                        ) {
+                            Column(modifier = Modifier.padding(horizontal = 9.dp, vertical = 7.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
                                     Text(
                                         text = if (msg.appLabel != null) "${msg.sender} · ${msg.appLabel}" else msg.sender,
-                                        color = palette.text,
+                                        color = if (isSelected) platformStyle.accent else palette.text,
                                         fontSize = 12.sp,
                                         fontWeight = FontWeight.SemiBold,
                                         maxLines = 1,
@@ -1172,17 +1300,13 @@ private fun CommsHubWidget(
                                         modifier = Modifier.weight(1f),
                                     )
                                     Spacer(Modifier.width(6.dp))
-                                    Text(msg.timestamp, color = palette.muted, fontSize = 11.sp)
+                                    Text(msg.timestamp, color = palette.muted, fontSize = 10.sp)
                                 }
                                 Text(
-                                    text = if (idx == 0 && !comms.messagesAreLive && comms.lastMessageReply != null) {
-                                        comms.lastMessageReply
-                                    } else {
-                                        msg.preview
-                                    },
-                                    color = palette.muted,
+                                    text = msg.preview,
+                                    color = palette.text.copy(alpha = 0.85f),
                                     fontSize = 12.sp,
-                                    maxLines = 1,
+                                    maxLines = 3,
                                     overflow = TextOverflow.Ellipsis,
                                 )
                             }
@@ -1192,34 +1316,79 @@ private fun CommsHubWidget(
             }
         }
 
-        Spacer(Modifier.height(6.dp))
+        // Expanded horizontally scrollable 1-tap preset quick responses
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            PRESET_QUICK_REPLIES.forEach { preset ->
+                Surface(
+                    color = palette.surfaceAlt,
+                    shape = RoundedCornerShape(999.dp),
+                    border = BorderStroke(1.dp, palette.border),
+                    modifier = Modifier.clickable {
+                        onSendQuickReply(preset, selectedMessage?.notificationKey, selectedMessage?.sender)
+                    },
+                ) {
+                    Text(
+                        text = preset,
+                        color = palette.text,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1,
+                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
+                    )
+                }
+            }
+        }
+
+        // Bottom actions: Parked-only Custom Reply + Phone dialer
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             Surface(
-                color = palette.surfaceAlt,
+                color = if (isLocked) palette.surfaceAlt.copy(alpha = 0.55f) else platformStyle.accent,
                 shape = RoundedCornerShape(10.dp),
                 modifier = Modifier
-                    .weight(1.2f)
-                    .clickable { onSendQuickReply("On my way!", firstReplyableKey) },
+                    .weight(1.25f)
+                    .clickable(enabled = !isLocked) { onOpenCustomReply(selectedMessage?.id) },
             ) {
-                Text(
-                    text = if (firstReplyableKey != null) "Send \"On my way!\"" else "Reply \"On my way\"",
-                    color = palette.text,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Medium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 8.dp),
-                )
+                Row(
+                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center,
+                ) {
+                    Icon(
+                        imageVector = if (isLocked) Icons.Rounded.Lock else Icons.Rounded.Edit,
+                        contentDescription = null,
+                        tint = if (isLocked) palette.muted else Color.White,
+                        modifier = Modifier.size(14.dp),
+                    )
+                    Spacer(Modifier.width(5.dp))
+                    Text(
+                        text = when {
+                            isLocked -> "Park to Type Reply"
+                            selectedMessage != null -> "Reply to ${selectedMessage.sender.substringBefore(' ')}"
+                            else -> "Custom Reply"
+                        },
+                        color = if (isLocked) palette.muted else Color.White,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
             }
             Surface(
                 color = platformStyle.secondary,
                 shape = RoundedCornerShape(10.dp),
                 modifier = Modifier
-                    .weight(0.8f)
+                    .weight(0.75f)
                     .clickable(onClick = onOpenDialer),
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp),
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 7.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.Center,
                 ) {
@@ -1233,100 +1402,193 @@ private fun CommsHubWidget(
 }
 
 @Composable
-private fun EvTelemetryWidget(
+private fun GasVehicleWidget(
     state: UnifiedSessionState,
     platformStyle: PlatformStyle,
     onSetDriveMode: (DriveMode) -> Unit,
-    onRouteCharger: () -> Unit,
+    onFindGasStation: () -> Unit,
 ) {
     val palette = LocalAutomotivePalette.current
     val v = state.vehicle
+    val speedMph = state.navigation.speedMph
+    val gallonsRemaining = (v.tankCapacityGallons * (v.fuelPercent / 100.0))
+    val fuelAccent = when {
+        v.fuelPercent <= 15 -> Color(0xFFEF4444)
+        v.fuelPercent <= 30 -> Color(0xFFF59E0B)
+        else -> Color(0xFF34D399)
+    }
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState()),
-        verticalArrangement = Arrangement.SpaceBetween,
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.Bottom,
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val narrow = maxWidth < 260.dp
+        val compact = maxHeight < 240.dp
+
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.SpaceBetween,
         ) {
-            Column {
-                Text("EV RANGE (DEMO)", color = palette.muted, fontSize = 11.sp, fontWeight = FontWeight.Medium)
-                Row(verticalAlignment = Alignment.Bottom) {
-                    Text("${v.rangeMiles}", color = palette.text, fontSize = 24.sp, fontWeight = FontWeight.Bold)
-                    Spacer(Modifier.width(4.dp))
-                    Text("mi", color = palette.muted, fontSize = 13.sp, modifier = Modifier.padding(bottom = 3.dp))
+            // Top Row: Fuel Range to Empty + Fuel Tank % & MPG
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.Bottom,
+            ) {
+                Column {
+                    Text(
+                        text = "FUEL RANGE",
+                        color = palette.muted,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Medium,
+                    )
+                    Row(verticalAlignment = Alignment.Bottom) {
+                        Text(
+                            text = "${v.rangeMiles}",
+                            color = palette.text,
+                            fontSize = if (narrow) 20.sp else 24.sp,
+                            fontWeight = FontWeight.Bold,
+                        )
+                        Spacer(Modifier.width(4.dp))
+                        Text(
+                            text = "mi to empty",
+                            color = palette.muted,
+                            fontSize = if (narrow) 11.sp else 12.sp,
+                            modifier = Modifier.padding(bottom = 3.dp),
+                        )
+                    }
+                }
+                Column(horizontalAlignment = Alignment.End) {
+                    Text(
+                        text = "${v.fuelPercent}% Fuel",
+                        color = fuelAccent,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Text(
+                        text = if (speedMph > 1) {
+                            "${"%.1f".format(v.instantMpg)} inst · ${"%.1f".format(v.avgMpg)} avg"
+                        } else {
+                            "${"%.1f".format(v.avgMpg)} avg MPG · ${"%.1f".format(gallonsRemaining)} gal"
+                        },
+                        color = palette.muted,
+                        fontSize = 11.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
                 }
             }
-            Column(horizontalAlignment = Alignment.End) {
-                Text("${v.chargePercent}% Charge", color = Color(0xFF34D399), fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                Text("${v.efficiencyMiPerKwh} mi/kWh", color = palette.muted, fontSize = 11.sp)
-            }
-        }
 
-        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(8.dp)
-                    .clip(RoundedCornerShape(999.dp))
-                    .background(palette.border),
-            ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth(v.chargePercent / 100f)
-                        .height(8.dp)
-                        .clip(RoundedCornerShape(999.dp))
-                        .background(Brush.horizontalGradient(listOf(Color(0xFF10B981), Color(0xFF34D399)))),
-                )
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                MetricTile("Tires", "42 PSI · OK", Modifier.weight(1f))
-                MetricTile("Regen", if (v.driveMode == DriveMode.ECO) "One-Pedal" else "Standard", Modifier.weight(1f))
-            }
-        }
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Row(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(palette.surfaceAlt)
-                    .padding(2.dp),
-                horizontalArrangement = Arrangement.spacedBy(2.dp),
-            ) {
-                DriveMode.entries.forEach { mode ->
-                    val selected = v.driveMode == mode
+            // Fuel Tank Gauge Bar (E / 1/2 / F) + Engine & Chassis Telemetry Tiles
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Box(
                         modifier = Modifier
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(if (selected) platformStyle.secondary else Color.Transparent)
-                            .clickable { onSetDriveMode(mode) }
-                            .padding(horizontal = 8.dp, vertical = 5.dp),
+                            .fillMaxWidth()
+                            .height(8.dp)
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(palette.border),
                     ) {
-                        Text(mode.label, color = if (selected) Color.White else palette.muted, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth((v.fuelPercent / 100f).coerceIn(0f, 1f))
+                                .height(8.dp)
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(
+                                    Brush.horizontalGradient(
+                                        if (v.fuelPercent <= 20) {
+                                            listOf(Color(0xFFDC2626), Color(0xFFF59E0B))
+                                        } else {
+                                            listOf(Color(0xFFF59E0B), Color(0xFF10B981))
+                                        },
+                                    ),
+                                ),
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text("E", color = palette.muted, fontSize = 10.sp, fontFamily = FontFamily.Monospace)
+                        Text("½", color = palette.muted, fontSize = 10.sp, fontFamily = FontFamily.Monospace)
+                        Text("F (${"%.1f".format(v.tankCapacityGallons)} gal)", color = palette.muted, fontSize = 10.sp, fontFamily = FontFamily.Monospace)
+                    }
+                }
+
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    MetricTile("Oil Life", "${v.oilLifePercent}% · OK", Modifier.weight(1f))
+                    MetricTile("Coolant", "${v.coolantTempF}°F", Modifier.weight(1f))
+                    MetricTile("Tires", "${v.tirePressurePsi} PSI", Modifier.weight(1f))
+                }
+
+                if (!compact) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        MetricTile("Engine", "${v.engineRpm} RPM", Modifier.weight(1f))
+                        MetricTile("12V Batt", "${"%.1f".format(v.batteryVolts)}V", Modifier.weight(1f))
+                        MetricTile(
+                            "Avg MPG",
+                            "${"%.1f".format(v.avgMpg)} mpg",
+                            Modifier.weight(1f),
+                        )
                     }
                 }
             }
 
-            Surface(
-                color = Color(0xFFF59E0B),
-                shape = RoundedCornerShape(10.dp),
-                modifier = Modifier.clickable(onClick = onRouteCharger),
+            // Bottom Row: Drive Mode Selector + 1-Tap Nearby Gas Station Search
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text(
-                    text = "Find Charger",
-                    color = Color.Black,
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp),
-                )
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(palette.surfaceAlt)
+                        .padding(2.dp),
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    DriveMode.entries.forEach { mode ->
+                        val selected = v.driveMode == mode
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(if (selected) platformStyle.secondary else Color.Transparent)
+                                .clickable { onSetDriveMode(mode) }
+                                .padding(horizontal = if (narrow) 6.dp else 8.dp, vertical = 5.dp),
+                        ) {
+                            Text(
+                                text = mode.label,
+                                color = if (selected) Color.White else palette.muted,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                        }
+                    }
+                }
+
+                Surface(
+                    color = Color(0xFFF59E0B),
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.clickable(onClick = onFindGasStation),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = if (narrow) 7.dp else 9.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Icon(
+                            Icons.Rounded.LocalGasStation,
+                            contentDescription = null,
+                            tint = Color.Black,
+                            modifier = Modifier.size(13.dp),
+                        )
+                        Text(
+                            text = if (narrow) "Gas" else "Find Gas",
+                            color = Color.Black,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    }
+                }
             }
         }
     }

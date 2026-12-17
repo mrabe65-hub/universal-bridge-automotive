@@ -40,7 +40,13 @@ class UnifiedSessionStore(
 
     fun setSpeedMph(speedMph: Int): Int {
         val clamped = speedMph.coerceIn(0, 130)
-        _state.update { it.copy(navigation = it.navigation.copy(speedMph = clamped)) }
+        _state.update { s ->
+            val updatedVehicle = estimateGasTelemetry(s.vehicle, clamped, s.vehicle.driveMode)
+            s.copy(
+                navigation = s.navigation.copy(speedMph = clamped),
+                vehicle = updatedVehicle,
+            )
+        }
         return clamped
     }
 
@@ -307,7 +313,10 @@ class UnifiedSessionStore(
     }
 
     fun setDriveMode(mode: DriveMode) {
-        _state.update { it.copy(vehicle = it.vehicle.copy(driveMode = mode)) }
+        _state.update { s ->
+            val updatedVehicle = estimateGasTelemetry(s.vehicle, s.navigation.speedMph, mode)
+            s.copy(vehicle = updatedVehicle)
+        }
     }
 
     fun setDisplayTheme(theme: DisplayTheme) {
@@ -365,6 +374,7 @@ class UnifiedSessionStore(
     ) {
         _state.update { s ->
             val clampedSpeed = speedMph.coerceIn(0, 130)
+            val effectiveSpeed = if (applySpeedToMotionLock) clampedSpeed else s.navigation.speedMph
             s.copy(
                 navigation = s.navigation.copy(
                     gpsActive = true,
@@ -372,10 +382,47 @@ class UnifiedSessionStore(
                     longitude = longitude,
                     bearingDeg = bearingDeg,
                     locationLabel = locationLabel ?: s.navigation.locationLabel,
-                    speedMph = if (applySpeedToMotionLock) clampedSpeed else s.navigation.speedMph,
+                    speedMph = effectiveSpeed,
                 ),
+                vehicle = estimateGasTelemetry(s.vehicle, effectiveSpeed, s.vehicle.driveMode),
             )
         }
+    }
+
+    private fun estimateGasTelemetry(
+        vehicle: com.universalbridge.automotive.core.model.VehicleState,
+        speedMph: Int,
+        mode: DriveMode,
+    ): com.universalbridge.automotive.core.model.VehicleState {
+        val rpmMultiplier = when (mode) {
+            DriveMode.ECO -> 0.88
+            DriveMode.NORMAL -> 1.0
+            DriveMode.SPORT -> 1.28
+        }
+        val rpm = if (speedMph <= 1) {
+            if (mode == DriveMode.SPORT) 900 else 750
+        } else {
+            (1_150 + speedMph * 26 * rpmMultiplier).toInt().coerceIn(900, 6_200)
+        }
+        val modeMpgOffset = when (mode) {
+            DriveMode.ECO -> 3.4
+            DriveMode.NORMAL -> 0.0
+            DriveMode.SPORT -> -4.6
+        }
+        val rawInstant = when {
+            speedMph <= 1 -> 0.0
+            speedMph < 25 -> 19.5 + (speedMph * 0.35) + modeMpgOffset
+            speedMph <= 62 -> 32.5 + ((62 - kotlin.math.abs(speedMph - 52)) * 0.08) + modeMpgOffset
+            else -> (34.0 - (speedMph - 62) * 0.25) + modeMpgOffset
+        }.coerceIn(0.0, 52.0)
+        val roundedInstant = (rawInstant * 10.0).toInt() / 10.0
+        val coolant = if (speedMph > 45 && mode == DriveMode.SPORT) 201 else 194
+        return vehicle.copy(
+            driveMode = mode,
+            engineRpm = rpm,
+            instantMpg = roundedInstant,
+            coolantTempF = coolant,
+        )
     }
 
     fun updateLiveRoute(
@@ -537,7 +584,7 @@ class UnifiedSessionStore(
 
     companion object {
         fun defaultLeftStack() = PanelStackState(
-            widgets = listOf(WidgetId.NAV_MAP, WidgetId.EV_TELEMETRY, WidgetId.WEATHER_ROAD),
+            widgets = listOf(WidgetId.NAV_MAP, WidgetId.VEHICLE_INFO, WidgetId.WEATHER_ROAD),
             activeIndex = 0,
         )
 
@@ -577,10 +624,10 @@ class UnifiedSessionStore(
                         arrivalTime = "8:32 AM",
                     ),
                     NavigationRoute(
-                        id = "supercharger",
-                        shortName = "EV Fast Charge",
-                        destination = "Harbor EV Fast Charge Hub",
-                        subtitle = "6 / 8 stalls open · 250 kW",
+                        id = "fuel-stop",
+                        shortName = "Gas Station",
+                        destination = "Shell Gas & Convenience",
+                        subtitle = "Regular $3.49/gal · Open 24h",
                         nextTurn = "Merge onto I-280 South",
                         turnDirection = TurnDirection.MERGE,
                         distanceToTurn = "1.1 mi",
@@ -642,18 +689,48 @@ class UnifiedSessionStore(
                 sender = "Maya Chen",
                 preview = "Coffee is ready at the overlook — see you in 10!",
                 timestamp = "2m ago",
+                appLabel = "Messages",
             ),
             QuickMessage(
                 id = "m2",
                 sender = "Alex Rivera",
-                preview = "Share live ETA once you cross the bridge.",
+                preview = "Share your live ETA once you get on the highway.",
                 timestamp = "9m ago",
+                appLabel = "Messages",
+            ),
+            QuickMessage(
+                id = "m3",
+                sender = "Jordan Lee",
+                preview = "Can you grab ice and drinks on the way over?",
+                timestamp = "22m ago",
+                appLabel = "SMS",
+            ),
+            QuickMessage(
+                id = "m4",
+                sender = "Sam Patel",
+                preview = "Garage gate code is 4829 if you arrive first.",
+                timestamp = "41m ago",
+                appLabel = "Messages",
+            ),
+            QuickMessage(
+                id = "m5",
+                sender = "Maya Chen",
+                preview = "Parking is open on the north side lot today.",
+                timestamp = "1h ago",
+                appLabel = "Messages",
+            ),
+            QuickMessage(
+                id = "m6",
+                sender = "Chris Morgan",
+                preview = "Let me know when you're parked and free to chat.",
+                timestamp = "2h ago",
+                appLabel = "SMS",
             ),
         )
 
         fun defaultCalendarEvents(): List<CalendarAgendaItem> = listOf(
             CalendarAgendaItem("ev1", "9:00 AM", "Design Review", "Ferry Building", routeId = "ferry-building"),
-            CalendarAgendaItem("ev2", "11:30 AM", "Fast Charge Stop", "Harbor EV Hub", routeId = "supercharger"),
+            CalendarAgendaItem("ev2", "11:30 AM", "Fuel & Coffee Stop", "Shell Gas & Convenience", routeId = "fuel-stop"),
             CalendarAgendaItem("ev3", "1:15 PM", "Coffee w/ Maya", "Marin Headlands", routeId = "golden-gate"),
         )
     }

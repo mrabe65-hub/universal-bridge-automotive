@@ -713,7 +713,7 @@ fun VoiceAssistantOverlay(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 listOf(
-                    "Navigate to EV Fast Charge",
+                    "Find nearest gas station",
                     "Play next track",
                     "Set cabin to 68 degrees",
                     "Call Maya Chen",

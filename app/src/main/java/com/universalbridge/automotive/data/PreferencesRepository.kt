@@ -100,7 +100,16 @@ class PreferencesRepository(private val context: Context) {
     private fun decodeWidgets(encoded: String): List<WidgetId>? {
         val parsed = encoded
             .split(",")
-            .mapNotNull { token -> WidgetId.entries.firstOrNull { it.name == token.trim() } }
+            .mapNotNull(::decodeWidgetToken)
+            .distinct()
         return parsed.takeIf { it.isNotEmpty() }
+    }
+
+    companion object {
+        fun decodeWidgetToken(rawToken: String): WidgetId? {
+            val token = rawToken.trim()
+            if (token == "EV_TELEMETRY") return WidgetId.VEHICLE_INFO
+            return WidgetId.entries.firstOrNull { it.name == token }
+        }
     }
 }

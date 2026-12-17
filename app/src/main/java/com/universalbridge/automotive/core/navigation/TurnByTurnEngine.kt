@@ -183,6 +183,45 @@ object TurnByTurnEngine {
         return if (hrs > 0) "${hrs}h ${mins}m" else "$totalMin min"
     }
 
+    const val DEFAULT_MAP_ZOOM = 17.5
+    const val MIN_HIGHWAY_MAP_ZOOM = 13.5
+    const val MAX_TURN_MAP_ZOOM = 18.0
+
+    /**
+     * Computes a smooth speed-responsive OpenStreetMap zoom level:
+     * - Starts zoomed in close (17.5) when parked or crawling (0–15 mph) for crisp street detail.
+     * - Smoothly zooms out as vehicle speed increases so highway drivers see further ahead.
+     * - Gently biases slightly closer (+0.45) when approaching an active turn maneuver (< 250 m).
+     */
+    fun calculateDynamicMapZoom(
+        speedMph: Int,
+        isNavigating: Boolean = false,
+        nextManeuverDistanceMeters: Double? = null,
+    ): Double {
+        val s = speedMph.coerceIn(0, 120).toDouble()
+        val baseZoom = when {
+            s <= 15.0 -> DEFAULT_MAP_ZOOM
+            s <= 30.0 -> lerp(17.5, 16.8, (s - 15.0) / 15.0)
+            s <= 50.0 -> lerp(16.8, 15.8, (s - 30.0) / 20.0)
+            s <= 65.0 -> lerp(15.8, 14.8, (s - 50.0) / 15.0)
+            s <= 85.0 -> lerp(14.8, 13.8, (s - 65.0) / 20.0)
+            else -> lerp(13.8, MIN_HIGHWAY_MAP_ZOOM, ((s - 85.0) / 20.0).coerceAtMost(1.0))
+        }
+        val approachBonus = if (
+            isNavigating &&
+            nextManeuverDistanceMeters != null &&
+            nextManeuverDistanceMeters in 1.0..250.0
+        ) {
+            0.45
+        } else {
+            0.0
+        }
+        return (baseZoom + approachBonus).coerceIn(MIN_HIGHWAY_MAP_ZOOM, MAX_TURN_MAP_ZOOM)
+    }
+
+    private fun lerp(start: Double, end: Double, fraction: Double): Double =
+        start + (end - start) * fraction.coerceIn(0.0, 1.0)
+
     private fun minDistanceToPolyline(pos: GeoPointData, points: List<GeoPointData>): Double {
         if (points.isEmpty()) return 0.0
         var best = Double.MAX_VALUE

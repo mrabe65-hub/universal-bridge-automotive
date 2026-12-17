@@ -215,12 +215,13 @@ class BridgeNotificationListenerService : NotificationListenerService() {
         meta?.getString(MediaMetadata.METADATA_KEY_TITLE)
             ?: meta?.getString(MediaMetadata.METADATA_KEY_DISPLAY_TITLE)
 
+    private val retainedMessageHistory = LinkedHashMap<String, Pair<Long, QuickMessage>>()
+
     private fun refreshActiveMessages() {
         val active = runCatching { activeNotifications?.toList().orEmpty() }.getOrDefault(emptyList())
         val timeFmt = DateTimeFormatter.ofPattern("h:mm a", Locale.US)
         val zone = ZoneId.systemDefault()
 
-        val messages = mutableListOf<QuickMessage>()
         val replyTargets = LinkedHashMap<String, LiveReplyTarget>()
 
         for (sbn in active.sortedByDescending { it.postTime }) {
@@ -236,14 +237,8 @@ class BridgeNotificationListenerService : NotificationListenerService() {
             val isMessageCategory = notif.category == Notification.CATEGORY_MESSAGE
             if (!isMessageCategory && replyAction == null) continue
 
-            val sender = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString()?.trim()
-                ?.takeIf { it.isNotBlank() } ?: continue
-            val text = (extras.getCharSequence(Notification.EXTRA_BIG_TEXT)
-                ?: extras.getCharSequence(Notification.EXTRA_TEXT))
-                ?.toString()?.trim()
-                ?.takeIf { it.isNotBlank() } ?: continue
-
             val key = sbn.key
+            val appLabel = resolveAppLabel(sbn.packageName)
             val canReply = replyAction != null && replyAction.remoteInputs.isNotEmpty() && replyAction.actionIntent != null
             if (canReply) {
                 replyTargets[key] = LiveReplyTarget(
@@ -252,21 +247,76 @@ class BridgeNotificationListenerService : NotificationListenerService() {
                 )
             }
 
-            val timeLabel = Instant.ofEpochMilli(sbn.postTime).atZone(zone).format(timeFmt)
-            messages += QuickMessage(
-                id = key,
-                sender = sender,
-                preview = text,
-                timestamp = timeLabel,
-                unread = true,
-                appLabel = resolveAppLabel(sbn.packageName),
-                notificationKey = key,
-                canReply = canReply,
-            )
-            if (messages.size >= 4) break
+            val fallbackSender = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString()?.trim()
+                ?.takeIf { it.isNotBlank() }
+
+            // Extract full MessagingStyle thread history when available so older texts are scrollable
+            @Suppress("DEPRECATION")
+            val rawThreadMessages = extras.getParcelableArray(Notification.EXTRA_MESSAGES)
+            val extractedEntries = mutableListOf<Triple<String, String, Long>>()
+            if (!rawThreadMessages.isNullOrEmpty()) {
+                for (parcel in rawThreadMessages) {
+                    val bundle = parcel as? android.os.Bundle ?: continue
+                    val msgText = bundle.getCharSequence("text")?.toString()?.trim()?.takeIf { it.isNotBlank() }
+                        ?: continue
+                    val msgSender = bundle.getCharSequence("sender")?.toString()?.trim()?.takeIf { it.isNotBlank() }
+                        ?: (
+                            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) {
+                                bundle.getParcelable<android.app.Person>("sender_person")?.name?.toString()?.trim()?.takeIf { it.isNotBlank() }
+                            } else {
+                                null
+                            }
+                            )
+                        ?: fallbackSender
+                        ?: continue
+                    val msgTime = bundle.getLong("time", sbn.postTime).takeIf { it > 0L } ?: sbn.postTime
+                    extractedEntries += Triple(msgSender, msgText, msgTime)
+                }
+            }
+
+            if (extractedEntries.isEmpty()) {
+                val sender = fallbackSender ?: continue
+                val text = (extras.getCharSequence(Notification.EXTRA_BIG_TEXT)
+                    ?: extras.getCharSequence(Notification.EXTRA_TEXT))
+                    ?.toString()?.trim()
+                    ?.takeIf { it.isNotBlank() } ?: continue
+                extractedEntries += Triple(sender, text, sbn.postTime)
+            }
+
+            synchronized(retainedMessageHistory) {
+                extractedEntries.forEach { (sender, text, timestampMs) ->
+                    val entryId = "$key|$timestampMs|${sender.hashCode()}|${text.hashCode()}"
+                    val timeLabel = Instant.ofEpochMilli(timestampMs).atZone(zone).format(timeFmt)
+                    retainedMessageHistory[entryId] = timestampMs to QuickMessage(
+                        id = entryId,
+                        sender = sender,
+                        preview = text,
+                        timestamp = timeLabel,
+                        unread = true,
+                        appLabel = appLabel,
+                        notificationKey = key,
+                        canReply = canReply,
+                    )
+                }
+            }
         }
 
-        LiveMediaCommsHub.updateMessages(messages, replyTargets)
+        val sortedMessages = synchronized(retainedMessageHistory) {
+            // Update canReply status on older retained messages based on currently active reply targets
+            val refreshed = retainedMessageHistory.entries
+                .sortedByDescending { it.value.first }
+                .take(MAX_RETAINED_MESSAGES)
+
+            retainedMessageHistory.clear()
+            refreshed.forEach { (id, pair) ->
+                val msg = pair.second
+                val stillReplyable = msg.notificationKey != null && replyTargets.containsKey(msg.notificationKey)
+                retainedMessageHistory[id] = pair.first to msg.copy(canReply = stillReplyable)
+            }
+            retainedMessageHistory.values.map { it.second }
+        }
+
+        LiveMediaCommsHub.updateMessages(sortedMessages, replyTargets)
     }
 
     private fun resolveAppLabel(pkg: String): String = KNOWN_APP_LABELS[pkg] ?: runCatching {
@@ -275,6 +325,8 @@ class BridgeNotificationListenerService : NotificationListenerService() {
     }.getOrElse { pkg.substringAfterLast('.') }
 
     companion object {
+        private const val MAX_RETAINED_MESSAGES = 35
+
         private val KNOWN_APP_LABELS = mapOf(
             "com.google.android.apps.youtube.music" to "YouTube Music",
             "com.spotify.music" to "Spotify",
