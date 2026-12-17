@@ -56,7 +56,7 @@ class PreferencesRepository(private val context: Context) {
             wrapStackNavigation = prefs[Keys.WRAP_STACK_NAVIGATION] ?: true,
             showSwipeHints = prefs[Keys.SHOW_SWIPE_HINTS] ?: true,
             keepScreenOn = prefs[Keys.KEEP_SCREEN_ON] ?: true,
-            leftPanelRatio = (prefs[Keys.LEFT_PANEL_RATIO] ?: 0.5f).coerceIn(0.28f, 0.72f),
+            leftPanelRatio = (prefs[Keys.LEFT_PANEL_RATIO] ?: 0.5f).coerceIn(0.25f, 0.75f),
         )
     }
 
@@ -90,7 +90,7 @@ class PreferencesRepository(private val context: Context) {
 
     suspend fun saveLeftPanelRatio(ratio: Float) {
         context.headUnitDataStore.edit { prefs ->
-            prefs[Keys.LEFT_PANEL_RATIO] = ratio.coerceIn(0.28f, 0.72f)
+            prefs[Keys.LEFT_PANEL_RATIO] = ratio.coerceIn(0.25f, 0.75f)
         }
     }
 

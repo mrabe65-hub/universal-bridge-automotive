@@ -175,7 +175,9 @@ class LiveProvidersTest {
     }
 
     @Test
-    fun `VoiceGuidanceSpeaker computeDuckedVolume scales music cleanly to 20 percent`() {
+    fun `VoiceGuidanceSpeaker keeps nav voice at 100 percent and scales music cleanly to 20 percent`() {
+        assertEquals(1.0f, com.universalbridge.automotive.live.VoiceGuidanceSpeaker.NAV_VOICE_VOLUME, 0.001f)
+        assertEquals(0.20f, com.universalbridge.automotive.live.VoiceGuidanceSpeaker.DUCK_VOLUME_RATIO, 0.001f)
         assertEquals(3, com.universalbridge.automotive.live.VoiceGuidanceSpeaker.computeDuckedVolume(15))
         assertEquals(2, com.universalbridge.automotive.live.VoiceGuidanceSpeaker.computeDuckedVolume(10))
         assertEquals(1, com.universalbridge.automotive.live.VoiceGuidanceSpeaker.computeDuckedVolume(5))

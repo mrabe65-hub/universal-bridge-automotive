@@ -101,18 +101,18 @@ fun LeftSideRail(
                 .background(palette.dock),
         ) {
             val compact = maxHeight < 460.dp
-            val railWidth = if (compact) 64.dp else 76.dp
-            val primaryBtnSize = if (compact) 34 else 42
-            val quickBtnSize = if (compact) 32 else 38
-            val iconSize = if (compact) 17 else 20
-            val gap = if (compact) 5.dp else 9.dp
+            val railWidth = if (compact) 52.dp else 60.dp
+            val primaryBtnSize = if (compact) 32 else 38
+            val quickBtnSize = if (compact) 30 else 36
+            val iconSize = if (compact) 16 else 19
+            val gap = if (compact) 4.dp else 7.dp
 
             Column(
                 modifier = Modifier
                     .width(railWidth)
                     .fillMaxHeight()
                     .verticalScroll(rememberScrollState())
-                    .padding(vertical = if (compact) 6.dp else 10.dp, horizontal = 6.dp),
+                    .padding(vertical = if (compact) 4.dp else 7.dp, horizontal = 3.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.SpaceBetween,
             ) {

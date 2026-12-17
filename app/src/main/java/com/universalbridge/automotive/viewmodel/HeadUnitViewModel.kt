@@ -130,7 +130,7 @@ class HeadUnitViewModel(application: Application) : AndroidViewModel(application
                     wrapStackNavigation = saved.wrapStackNavigation,
                     showSwipeHints = saved.showSwipeHints,
                     keepScreenOn = saved.keepScreenOn,
-                    leftPanelRatio = saved.leftPanelRatio.coerceIn(0.28f, 0.72f),
+                    leftPanelRatio = saved.leftPanelRatio.coerceIn(0.25f, 0.75f),
                 )
             }
 
@@ -945,7 +945,7 @@ class HeadUnitViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun updateLeftPanelRatio(ratio: Float) {
-        _uiState.update { it.copy(leftPanelRatio = ratio.coerceIn(0.28f, 0.72f)) }
+        _uiState.update { it.copy(leftPanelRatio = ratio.coerceIn(0.25f, 0.75f)) }
     }
 
     fun persistLeftPanelRatio() {

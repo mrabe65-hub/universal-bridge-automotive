@@ -331,29 +331,20 @@ fun HeadUnitApp(viewModel: HeadUnitViewModel = viewModel()) {
                                 )
                             }
 
-                            if (sessionState.isMotionLocked) {
-                                BannerStrip(
-                                    accent = Color(0xFF38BDF8),
-                                    text = "Driving (${sessionState.navigation.speedMph} mph): Stack editing locked per NHTSA guidelines.",
-                                    actionLabel = "Shift to P",
-                                    onAction = { viewModel.toggleMotionState() },
-                                )
-                            }
-
-                            // Proportionally resizable left & right widget stacks
+                            // Proportionally resizable left & right widget stacks maximized to fill available screen space
                             BoxWithConstraints(
                                 modifier = Modifier
                                     .weight(1f)
                                     .fillMaxWidth()
-                                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                                    .padding(horizontal = 3.dp, vertical = 2.dp),
                             ) {
                                 val density = LocalDensity.current
-                                val dividerWidth = 18.dp
+                                val dividerWidth = 12.dp
                                 val availablePx = with(density) { (maxWidth - dividerWidth).toPx().coerceAtLeast(1f) }
                                 var isDraggingSplit by remember { mutableStateOf(false) }
                                 val latestRatio by rememberUpdatedState(uiState.leftPanelRatio)
-                                val leftRatio = uiState.leftPanelRatio.coerceIn(0.28f, 0.72f)
-                                val rightRatio = (1f - leftRatio).coerceAtLeast(0.28f)
+                                val leftRatio = uiState.leftPanelRatio.coerceIn(0.25f, 0.75f)
+                                val rightRatio = (1f - leftRatio).coerceAtLeast(0.25f)
 
                                 Row(modifier = Modifier.fillMaxSize()) {
                                     DualStackPanel(
@@ -407,8 +398,8 @@ fun HeadUnitApp(viewModel: HeadUnitViewModel = viewModel()) {
                                     ) {
                                         Box(
                                             modifier = Modifier
-                                                .width(if (isDraggingSplit) 5.dp else 4.dp)
-                                                .height(if (isDraggingSplit) 76.dp else 52.dp)
+                                                .width(if (isDraggingSplit) 5.dp else 3.5.dp)
+                                                .height(if (isDraggingSplit) 76.dp else 48.dp)
                                                 .clip(RoundedCornerShape(999.dp))
                                                 .background(
                                                     if (isDraggingSplit) platformStyle.accent else palette.muted.copy(alpha = 0.55f),

@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -29,7 +30,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.automirrored.rounded.VolumeOff
@@ -797,17 +797,32 @@ private fun MediaPlayerWidget(
     val progress = if (durationSec > 0) (elapsedSec.toFloat() / durationSec).coerceIn(0f, 1f) else 0f
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-        // Adapt sizes to both compact height (< 235dp) and narrow resized panel width (< 250dp)
-        val compact = maxHeight < 235.dp
-        val narrow = maxWidth < 250.dp
+        // Dynamically scale to maximize space on wide/tall panels while staying crisp when narrow/compact
+        val compact = maxHeight < 225.dp
+        val narrow = maxWidth < 245.dp
+        val spacious = maxHeight >= 275.dp && maxWidth >= 285.dp
         val artSize = when {
-            narrow -> 40.dp
-            compact -> 46.dp
-            else -> 64.dp
+            narrow -> 42.dp
+            compact -> 48.dp
+            spacious -> 82.dp
+            else -> 66.dp
         }
-        val skipSize = if (compact || narrow) 36.dp else 44.dp
-        val playSize = if (compact || narrow) 44.dp else 54.dp
-        val btnGap = if (narrow) 10.dp else 16.dp
+        val skipSize = when {
+            compact || narrow -> 38.dp
+            spacious -> 52.dp
+            else -> 46.dp
+        }
+        val playSize = when {
+            compact || narrow -> 46.dp
+            spacious -> 64.dp
+            else -> 56.dp
+        }
+        val btnGap = when {
+            narrow -> 10.dp
+            spacious -> 22.dp
+            else -> 16.dp
+        }
+        val progressHeight = if (spacious) 8.dp else 6.dp
 
         Column(
             modifier = Modifier.fillMaxSize(),
@@ -815,7 +830,7 @@ private fun MediaPlayerWidget(
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(if (narrow) 8.dp else 10.dp),
+                horizontalArrangement = Arrangement.spacedBy(if (narrow) 8.dp else 12.dp),
             ) {
                 if (isLive && liveAlbumArt != null) {
                     Image(
@@ -840,13 +855,13 @@ private fun MediaPlayerWidget(
                     ) {
                         Box(
                             modifier = Modifier
-                                .size(18.dp)
+                                .size(if (spacious) 24.dp else 18.dp)
                                 .border(2.dp, Color.White.copy(alpha = 0.7f), CircleShape),
                             contentAlignment = Alignment.Center,
                         ) {
                             Box(
                                 modifier = Modifier
-                                    .size(5.dp)
+                                    .size(if (spacious) 7.dp else 5.dp)
                                     .clip(CircleShape)
                                     .background(Color.White),
                             )
@@ -854,7 +869,7 @@ private fun MediaPlayerWidget(
                     }
                 }
 
-                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -862,7 +877,7 @@ private fun MediaPlayerWidget(
                         Text(
                             text = displaySource,
                             color = platformStyle.mediaAccent,
-                            fontSize = 12.sp,
+                            fontSize = if (spacious) 13.sp else 12.sp,
                             fontWeight = FontWeight.SemiBold,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
@@ -889,7 +904,11 @@ private fun MediaPlayerWidget(
                     Text(
                         text = displayTitle,
                         color = palette.text,
-                        fontSize = if (compact || narrow) 13.sp else 16.sp,
+                        fontSize = when {
+                            compact || narrow -> 14.sp
+                            spacious -> 19.sp
+                            else -> 16.sp
+                        },
                         fontWeight = FontWeight.SemiBold,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -897,25 +916,29 @@ private fun MediaPlayerWidget(
                     Text(
                         text = displayArtist,
                         color = palette.muted,
-                        fontSize = if (narrow) 11.sp else 12.sp,
+                        fontSize = when {
+                            narrow -> 11.sp
+                            spacious -> 14.sp
+                            else -> 12.sp
+                        },
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
             }
 
-            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(6.dp)
+                        .height(progressHeight)
                         .clip(RoundedCornerShape(999.dp))
                         .background(palette.border),
                 ) {
                     Box(
                         modifier = Modifier
                             .fillMaxWidth(progress)
-                            .height(6.dp)
+                            .height(progressHeight)
                             .clip(RoundedCornerShape(999.dp))
                             .background(platformStyle.mediaAccent),
                     )
@@ -927,13 +950,13 @@ private fun MediaPlayerWidget(
                     Text(
                         text = formatDuration(elapsedSec),
                         color = palette.muted,
-                        fontSize = 11.sp,
+                        fontSize = if (spacious) 12.sp else 11.sp,
                         fontFamily = FontFamily.Monospace,
                     )
                     Text(
                         text = if (durationSec > 0) formatDuration(durationSec) else "--:--",
                         color = palette.muted,
-                        fontSize = 11.sp,
+                        fontSize = if (spacious) 12.sp else 11.sp,
                         fontFamily = FontFamily.Monospace,
                     )
                 }
@@ -951,7 +974,12 @@ private fun MediaPlayerWidget(
                         .clip(CircleShape)
                         .background(palette.surfaceAlt),
                 ) {
-                    Icon(Icons.Rounded.SkipPrevious, contentDescription = "Previous track", tint = palette.text, modifier = Modifier.size(20.dp))
+                    Icon(
+                        Icons.Rounded.SkipPrevious,
+                        contentDescription = "Previous track",
+                        tint = palette.text,
+                        modifier = Modifier.size(if (spacious) 24.dp else 20.dp),
+                    )
                 }
                 Spacer(Modifier.width(btnGap))
                 IconButton(
@@ -965,7 +993,7 @@ private fun MediaPlayerWidget(
                         imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
                         contentDescription = "Play or pause",
                         tint = Color.White,
-                        modifier = Modifier.size(24.dp),
+                        modifier = Modifier.size(if (spacious) 30.dp else 24.dp),
                     )
                 }
                 Spacer(Modifier.width(btnGap))
@@ -976,7 +1004,12 @@ private fun MediaPlayerWidget(
                         .clip(CircleShape)
                         .background(palette.surfaceAlt),
                 ) {
-                    Icon(Icons.Rounded.SkipNext, contentDescription = "Next track", tint = palette.text, modifier = Modifier.size(20.dp))
+                    Icon(
+                        Icons.Rounded.SkipNext,
+                        contentDescription = "Next track",
+                        tint = palette.text,
+                        modifier = Modifier.size(if (spacious) 24.dp else 20.dp),
+                    )
                 }
             }
 
@@ -1419,14 +1452,13 @@ private fun GasVehicleWidget(
     }
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-        val narrow = maxWidth < 260.dp
-        val compact = maxHeight < 240.dp
+        val narrow = maxWidth < 250.dp
+        val compact = maxHeight < 225.dp
+        val spacious = maxHeight >= 270.dp && maxWidth >= 280.dp
 
         Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .verticalScroll(rememberScrollState()),
-            verticalArrangement = Arrangement.SpaceBetween,
+            modifier = Modifier.fillMaxSize(),
+            verticalArrangement = Arrangement.spacedBy(if (compact) 5.dp else 8.dp),
         ) {
             // Top Row: Fuel Range to Empty + Fuel Tank % & MPG
             Row(
@@ -1438,22 +1470,26 @@ private fun GasVehicleWidget(
                     Text(
                         text = "FUEL RANGE",
                         color = palette.muted,
-                        fontSize = 11.sp,
+                        fontSize = if (spacious) 12.sp else 11.sp,
                         fontWeight = FontWeight.Medium,
                     )
                     Row(verticalAlignment = Alignment.Bottom) {
                         Text(
                             text = "${v.rangeMiles}",
                             color = palette.text,
-                            fontSize = if (narrow) 20.sp else 24.sp,
+                            fontSize = when {
+                                narrow -> 22.sp
+                                spacious -> 32.sp
+                                else -> 26.sp
+                            },
                             fontWeight = FontWeight.Bold,
                         )
                         Spacer(Modifier.width(4.dp))
                         Text(
                             text = "mi to empty",
                             color = palette.muted,
-                            fontSize = if (narrow) 11.sp else 12.sp,
-                            modifier = Modifier.padding(bottom = 3.dp),
+                            fontSize = if (narrow) 11.sp else 13.sp,
+                            modifier = Modifier.padding(bottom = 4.dp),
                         )
                     }
                 }
@@ -1461,8 +1497,8 @@ private fun GasVehicleWidget(
                     Text(
                         text = "${v.fuelPercent}% Fuel",
                         color = fuelAccent,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.SemiBold,
+                        fontSize = if (spacious) 16.sp else 14.sp,
+                        fontWeight = FontWeight.Bold,
                     )
                     Text(
                         text = if (speedMph > 1) {
@@ -1471,64 +1507,77 @@ private fun GasVehicleWidget(
                             "${"%.1f".format(v.avgMpg)} avg MPG · ${"%.1f".format(gallonsRemaining)} gal"
                         },
                         color = palette.muted,
-                        fontSize = 11.sp,
+                        fontSize = if (spacious) 12.sp else 11.sp,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
             }
 
-            // Fuel Tank Gauge Bar (E / 1/2 / F) + Engine & Chassis Telemetry Tiles
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            // Fuel Tank Gauge Bar (E / 1/2 / F)
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                val barHeight = if (spacious) 11.dp else 8.dp
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(barHeight)
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(palette.border),
+                ) {
                     Box(
                         modifier = Modifier
-                            .fillMaxWidth()
-                            .height(8.dp)
+                            .fillMaxWidth((v.fuelPercent / 100f).coerceIn(0f, 1f))
+                            .height(barHeight)
                             .clip(RoundedCornerShape(999.dp))
-                            .background(palette.border),
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth((v.fuelPercent / 100f).coerceIn(0f, 1f))
-                                .height(8.dp)
-                                .clip(RoundedCornerShape(999.dp))
-                                .background(
-                                    Brush.horizontalGradient(
-                                        if (v.fuelPercent <= 20) {
-                                            listOf(Color(0xFFDC2626), Color(0xFFF59E0B))
-                                        } else {
-                                            listOf(Color(0xFFF59E0B), Color(0xFF10B981))
-                                        },
-                                    ),
+                            .background(
+                                Brush.horizontalGradient(
+                                    if (v.fuelPercent <= 20) {
+                                        listOf(Color(0xFFDC2626), Color(0xFFF59E0B))
+                                    } else {
+                                        listOf(Color(0xFFF59E0B), Color(0xFF10B981))
+                                    },
                                 ),
-                        )
-                    }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                    ) {
-                        Text("E", color = palette.muted, fontSize = 10.sp, fontFamily = FontFamily.Monospace)
-                        Text("½", color = palette.muted, fontSize = 10.sp, fontFamily = FontFamily.Monospace)
-                        Text("F (${"%.1f".format(v.tankCapacityGallons)} gal)", color = palette.muted, fontSize = 10.sp, fontFamily = FontFamily.Monospace)
-                    }
+                            ),
+                    )
                 }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text("E", color = palette.muted, fontSize = 10.sp, fontFamily = FontFamily.Monospace)
+                    Text("½", color = palette.muted, fontSize = 10.sp, fontFamily = FontFamily.Monospace)
+                    Text("F (${"%.1f".format(v.tankCapacityGallons)} gal)", color = palette.muted, fontSize = 10.sp, fontFamily = FontFamily.Monospace)
+                }
+            }
 
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    MetricTile("Oil Life", "${v.oilLifePercent}% · OK", Modifier.weight(1f))
-                    MetricTile("Coolant", "${v.coolantTempF}°F", Modifier.weight(1f))
-                    MetricTile("Tires", "${v.tirePressurePsi} PSI", Modifier.weight(1f))
+            // Engine & Chassis Telemetry Grid (stretches to fill all remaining middle height)
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    MetricTile("Oil Life", "${v.oilLifePercent}% · OK", Modifier.weight(1f).fillMaxHeight(), spacious)
+                    MetricTile("Coolant", "${v.coolantTempF}°F", Modifier.weight(1f).fillMaxHeight(), spacious)
+                    MetricTile("Tires", "${v.tirePressurePsi} PSI", Modifier.weight(1f).fillMaxHeight(), spacious)
                 }
 
                 if (!compact) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        MetricTile("Engine", "${v.engineRpm} RPM", Modifier.weight(1f))
-                        MetricTile("12V Batt", "${"%.1f".format(v.batteryVolts)}V", Modifier.weight(1f))
-                        MetricTile(
-                            "Avg MPG",
-                            "${"%.1f".format(v.avgMpg)} mpg",
-                            Modifier.weight(1f),
-                        )
+                    Row(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        MetricTile("Engine", "${v.engineRpm} RPM", Modifier.weight(1f).fillMaxHeight(), spacious)
+                        MetricTile("12V Batt", "${"%.1f".format(v.batteryVolts)}V", Modifier.weight(1f).fillMaxHeight(), spacious)
+                        MetricTile("Avg MPG", "${"%.1f".format(v.avgMpg)} mpg", Modifier.weight(1f).fillMaxHeight(), spacious)
                     }
                 }
             }
@@ -1553,12 +1602,12 @@ private fun GasVehicleWidget(
                                 .clip(RoundedCornerShape(8.dp))
                                 .background(if (selected) platformStyle.secondary else Color.Transparent)
                                 .clickable { onSetDriveMode(mode) }
-                                .padding(horizontal = if (narrow) 6.dp else 8.dp, vertical = 5.dp),
+                                .padding(horizontal = if (narrow) 6.dp else 10.dp, vertical = if (spacious) 7.dp else 5.dp),
                         ) {
                             Text(
                                 text = mode.label,
                                 color = if (selected) Color.White else palette.muted,
-                                fontSize = 11.sp,
+                                fontSize = if (spacious) 12.sp else 11.sp,
                                 fontWeight = FontWeight.SemiBold,
                             )
                         }
@@ -1571,7 +1620,7 @@ private fun GasVehicleWidget(
                     modifier = Modifier.clickable(onClick = onFindGasStation),
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = if (narrow) 7.dp else 9.dp, vertical = 6.dp),
+                        modifier = Modifier.padding(horizontal = if (narrow) 8.dp else 11.dp, vertical = if (spacious) 8.dp else 6.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
@@ -1579,12 +1628,12 @@ private fun GasVehicleWidget(
                             Icons.Rounded.LocalGasStation,
                             contentDescription = null,
                             tint = Color.Black,
-                            modifier = Modifier.size(13.dp),
+                            modifier = Modifier.size(14.dp),
                         )
                         Text(
                             text = if (narrow) "Gas" else "Find Gas",
                             color = Color.Black,
-                            fontSize = 11.sp,
+                            fontSize = if (spacious) 12.sp else 11.sp,
                             fontWeight = FontWeight.SemiBold,
                         )
                     }
@@ -1608,71 +1657,81 @@ private fun ClimateWidget(
     val v = state.vehicle
     val heatLabels = listOf("Off", "Low", "Med", "High")
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState()),
-        verticalArrangement = Arrangement.SpaceBetween,
-    ) {
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            ZoneTempCard("Driver", v.driverTempF, onAdjustDriverTemp, Modifier.weight(1f))
-            ZoneTempCard("Passenger", v.passengerTempF, onAdjustPassengerTemp, Modifier.weight(1f))
-        }
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val spacious = maxHeight >= 265.dp && maxWidth >= 270.dp
+        val fanHeight = if (spacious) 38.dp else 30.dp
 
-        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Text("Cabin Fan", color = palette.muted, fontSize = 11.sp)
-                Text("Level ${v.fanLevel}/5", color = palette.text, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+        Column(
+            modifier = Modifier.fillMaxSize(),
+            verticalArrangement = Arrangement.spacedBy(if (spacious) 10.dp else 6.dp),
+        ) {
+            Row(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                ZoneTempCard("Driver", v.driverTempF, onAdjustDriverTemp, spacious, Modifier.weight(1f).fillMaxHeight())
+                ZoneTempCard("Passenger", v.passengerTempF, onAdjustPassengerTemp, spacious, Modifier.weight(1f).fillMaxHeight())
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                (1..5).forEach { lvl ->
-                    val active = lvl <= v.fanLevel
-                    Surface(
-                        color = if (active) platformStyle.accent else palette.surfaceAlt,
-                        shape = RoundedCornerShape(7.dp),
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(28.dp)
-                            .clickable { onSetFanLevel(lvl) },
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Text("$lvl", color = if (active) Color.White else palette.muted, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text("Cabin Fan", color = palette.muted, fontSize = if (spacious) 12.sp else 11.sp)
+                    Text("Level ${v.fanLevel}/5", color = palette.text, fontSize = if (spacious) 12.sp else 11.sp, fontWeight = FontWeight.SemiBold)
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    (1..5).forEach { lvl ->
+                        val active = lvl <= v.fanLevel
+                        Surface(
+                            color = if (active) platformStyle.accent else palette.surfaceAlt,
+                            shape = RoundedCornerShape(8.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(fanHeight)
+                                .clickable { onSetFanLevel(lvl) },
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Text("$lvl", color = if (active) Color.White else palette.muted, fontSize = if (spacious) 14.sp else 12.sp, fontWeight = FontWeight.SemiBold)
+                            }
                         }
                     }
                 }
             }
-        }
 
-        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            Surface(
-                color = if (v.driverSeatHeat > 0) Color(0xFFEA580C) else palette.surfaceAlt,
-                shape = RoundedCornerShape(10.dp),
-                modifier = Modifier
-                    .weight(1f)
-                    .clickable(onClick = onCycleSeatHeat),
-            ) {
-                Text(
-                    text = "Seat: ${heatLabels[v.driverSeatHeat.coerceIn(0, 3)]}",
-                    color = if (v.driverSeatHeat > 0) Color.White else palette.text,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 7.dp),
-                )
-            }
-            Surface(
-                color = if (v.defrostOn) Color(0xFF0284C7) else palette.surfaceAlt,
-                shape = RoundedCornerShape(10.dp),
-                modifier = Modifier
-                    .weight(1f)
-                    .clickable(onClick = onToggleDefrost),
-            ) {
-                Text(
-                    text = "Defrost: ${if (v.defrostOn) "ON" else "Off"}",
-                    color = if (v.defrostOn) Color.White else palette.text,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 7.dp),
-                )
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Surface(
+                    color = if (v.driverSeatHeat > 0) Color(0xFFEA580C) else palette.surfaceAlt,
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .clickable(onClick = onCycleSeatHeat),
+                ) {
+                    Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 8.dp, vertical = if (spacious) 10.dp else 8.dp)) {
+                        Text(
+                            text = "Seat: ${heatLabels[v.driverSeatHeat.coerceIn(0, 3)]}",
+                            color = if (v.driverSeatHeat > 0) Color.White else palette.text,
+                            fontSize = if (spacious) 13.sp else 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    }
+                }
+                Surface(
+                    color = if (v.defrostOn) Color(0xFF0284C7) else palette.surfaceAlt,
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .clickable(onClick = onToggleDefrost),
+                ) {
+                    Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 8.dp, vertical = if (spacious) 10.dp else 8.dp)) {
+                        Text(
+                            text = "Defrost: ${if (v.defrostOn) "ON" else "Off"}",
+                            color = if (v.defrostOn) Color.White else palette.text,
+                            fontSize = if (spacious) 13.sp else 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    }
+                }
             }
         }
     }
@@ -1683,38 +1742,47 @@ private fun ZoneTempCard(
     label: String,
     tempF: Int,
     onAdjust: (Int) -> Unit,
+    spacious: Boolean,
     modifier: Modifier = Modifier,
 ) {
     val palette = LocalAutomotivePalette.current
     Surface(color = palette.surfaceAlt, shape = RoundedCornerShape(12.dp), modifier = modifier) {
         Column(
-            modifier = Modifier.padding(7.dp),
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(8.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(4.dp),
+            verticalArrangement = Arrangement.SpaceEvenly,
         ) {
-            Text(label, color = palette.muted, fontSize = 11.sp)
-            Text("${tempF}°F", color = palette.text, fontSize = 18.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                SmallStepButton("−") { onAdjust(-1) }
-                SmallStepButton("+") { onAdjust(1) }
+            Text(label, color = palette.muted, fontSize = if (spacious) 12.sp else 11.sp, fontWeight = FontWeight.Medium)
+            Text(
+                text = "${tempF}°F",
+                color = palette.text,
+                fontSize = if (spacious) 28.sp else 21.sp,
+                fontWeight = FontWeight.Bold,
+                fontFamily = FontFamily.Monospace,
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                SmallStepButton("−", spacious) { onAdjust(-1) }
+                SmallStepButton("+", spacious) { onAdjust(1) }
             }
         }
     }
 }
 
 @Composable
-private fun SmallStepButton(symbol: String, onClick: () -> Unit) {
+private fun SmallStepButton(symbol: String, spacious: Boolean = false, onClick: () -> Unit) {
     val palette = LocalAutomotivePalette.current
     Surface(
         color = palette.surface,
-        shape = RoundedCornerShape(7.dp),
+        shape = RoundedCornerShape(8.dp),
         border = BorderStroke(1.dp, palette.border),
         modifier = Modifier
-            .size(28.dp)
+            .size(if (spacious) 38.dp else 30.dp)
             .clickable(onClick = onClick),
     ) {
         Box(contentAlignment = Alignment.Center) {
-            Text(symbol, color = palette.text, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+            Text(symbol, color = palette.text, fontSize = if (spacious) 18.sp else 15.sp, fontWeight = FontWeight.Bold)
         }
     }
 }
@@ -1729,70 +1797,93 @@ private fun WeatherRoadWidget(
     val palette = LocalAutomotivePalette.current
     val w = state.weather
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState()),
-        verticalArrangement = Arrangement.SpaceBetween,
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.Top,
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val spacious = maxHeight >= 265.dp && maxWidth >= 270.dp
+
+        Column(
+            modifier = Modifier.fillMaxSize(),
+            verticalArrangement = Arrangement.spacedBy(if (spacious) 8.dp else 6.dp),
         ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.Top,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            text = w.locationName,
+                            color = palette.muted,
+                            fontSize = if (spacious) 13.sp else 12.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false),
+                        )
+                        LiveStatusPill(isLive = w.isLive, liveLabel = "LIVE", sampleLabel = "SAMPLE")
+                    }
                     Text(
-                        text = w.locationName,
+                        text = "${w.temperatureF}°F",
+                        color = palette.text,
+                        fontSize = if (spacious) 36.sp else 26.sp,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    Text(
+                        text = w.conditionLabel,
                         color = palette.muted,
-                        fontSize = 12.sp,
+                        fontSize = if (spacious) 13.sp else 12.sp,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f, fill = false),
                     )
-                    LiveStatusPill(isLive = w.isLive, liveLabel = "LIVE", sampleLabel = "SAMPLE")
                 }
-                Text("${w.temperatureF}°F", color = palette.text, fontSize = 24.sp, fontWeight = FontWeight.Bold)
-                Text(w.conditionLabel, color = palette.muted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
 
-            if (!uiState.hasLocationPermission) {
-                Surface(
-                    color = Color(0xFF0A84FF),
-                    shape = RoundedCornerShape(9.dp),
-                    modifier = Modifier.clickable(onClick = onRequestLocationPermission),
-                ) {
-                    Text("GPS", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp))
-                }
-            } else {
-                Surface(
-                    color = Color(0x2838BDF8),
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier
-                        .size(40.dp)
-                        .clickable(onClick = onRefreshWeather),
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = if (uiState.weatherRefreshing) Icons.Rounded.Refresh else Icons.Rounded.Cloud,
-                            contentDescription = "Refresh live weather",
-                            tint = Color(0xFF38BDF8),
-                            modifier = Modifier.size(22.dp),
-                        )
+                if (!uiState.hasLocationPermission) {
+                    Surface(
+                        color = Color(0xFF0A84FF),
+                        shape = RoundedCornerShape(9.dp),
+                        modifier = Modifier.clickable(onClick = onRequestLocationPermission),
+                    ) {
+                        Text("GPS", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp))
+                    }
+                } else {
+                    Surface(
+                        color = Color(0x2838BDF8),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .size(if (spacious) 48.dp else 40.dp)
+                            .clickable(onClick = onRefreshWeather),
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = if (uiState.weatherRefreshing) Icons.Rounded.Refresh else Icons.Rounded.Cloud,
+                                contentDescription = "Refresh live weather",
+                                tint = Color(0xFF38BDF8),
+                                modifier = Modifier.size(if (spacious) 26.dp else 22.dp),
+                            )
+                        }
                     }
                 }
             }
-        }
 
-        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            MetricTile("Wind", "${w.windMph} mph ${w.windDirection}", Modifier.weight(1f))
-            MetricTile("Vis", "${w.visibilityMiles} mi", Modifier.weight(1f))
-            MetricTile("Feels", "${w.feelsLikeF}°F", Modifier.weight(1f))
-        }
+            Row(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                MetricTile("Wind", "${w.windMph} mph ${w.windDirection}", Modifier.weight(1f).fillMaxHeight(), spacious)
+                MetricTile("Visibility", "${w.visibilityMiles} mi", Modifier.weight(1f).fillMaxHeight(), spacious)
+                MetricTile("Feels Like", "${w.feelsLikeF}°F", Modifier.weight(1f).fillMaxHeight(), spacious)
+            }
 
-        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            w.hourlySlots.take(3).forEach { slot ->
-                MetricTile(slot.timeLabel, "${slot.tempF}°F", Modifier.weight(1f))
+            Row(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                w.hourlySlots.take(3).forEach { slot ->
+                    MetricTile(slot.timeLabel, "${slot.tempF}°F", Modifier.weight(1f).fillMaxHeight(), spacious)
+                }
             }
         }
     }
@@ -1811,7 +1902,7 @@ private fun CalendarAgendaWidget(
 
     Column(
         modifier = Modifier.fillMaxSize(),
-        verticalArrangement = Arrangement.SpaceBetween,
+        verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -1838,30 +1929,34 @@ private fun CalendarAgendaWidget(
             }
         }
 
-        Spacer(Modifier.height(4.dp))
-
         if (state.calendarIsLive && state.calendarEvents.isEmpty()) {
-            Surface(color = palette.surfaceAlt, shape = RoundedCornerShape(12.dp), modifier = Modifier.weight(1f).fillMaxWidth()) {
+            Surface(
+                color = palette.surfaceAlt,
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth(),
+            ) {
                 Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(12.dp)) {
                     Text("No upcoming events in the next 48 hours.", color = palette.muted, fontSize = 12.sp)
                 }
             }
         } else {
-            Column(
+            LazyColumn(
                 modifier = Modifier
                     .weight(1f)
-                    .verticalScroll(rememberScrollState()),
+                    .fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                state.calendarEvents.take(4).forEach { ev ->
+                items(state.calendarEvents, key = { it.id }) { ev ->
                     Surface(color = palette.surfaceAlt, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth()) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 9.dp),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
-                                Text(ev.title, color = palette.text, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(ev.title, color = palette.text, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 Text("${ev.timeLabel} · ${ev.location}", color = palette.muted, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
                             Spacer(Modifier.width(6.dp))
@@ -1870,7 +1965,7 @@ private fun CalendarAgendaWidget(
                                 shape = RoundedCornerShape(8.dp),
                                 modifier = Modifier.clickable { onRouteAgendaItem(ev) },
                             ) {
-                                Text("Go", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp))
+                                Text("Go", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp))
                             }
                         }
                     }
@@ -1902,12 +1997,22 @@ private fun LiveStatusPill(
 }
 
 @Composable
-private fun MetricTile(label: String, value: String, modifier: Modifier = Modifier) {
+private fun MetricTile(
+    label: String,
+    value: String,
+    modifier: Modifier = Modifier,
+    spacious: Boolean = false,
+) {
     val palette = LocalAutomotivePalette.current
     Surface(color = palette.surfaceAlt, shape = RoundedCornerShape(10.dp), modifier = modifier) {
-        Column(modifier = Modifier.padding(6.dp), verticalArrangement = Arrangement.spacedBy(1.dp)) {
-            Text(label, color = palette.muted, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(value, color = palette.text, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 8.dp, vertical = 6.dp),
+            verticalArrangement = Arrangement.Center,
+        ) {
+            Text(label, color = palette.muted, fontSize = if (spacious) 11.sp else 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(value, color = palette.text, fontSize = if (spacious) 15.sp else 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
 }

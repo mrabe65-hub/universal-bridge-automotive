@@ -105,27 +105,16 @@ fun DualStackPanel(
             }
     }
 
-    Box(modifier = modifier.padding(bottom = 8.dp)) {
+    Box(modifier = modifier.padding(bottom = 2.dp)) {
         if (stack.widgets.size > 1) {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(16.dp)
-                    .padding(horizontal = 12.dp)
+                    .height(6.dp)
+                    .padding(horizontal = 14.dp)
                     .align(Alignment.BottomCenter)
-                    .clip(RoundedCornerShape(bottomStart = 18.dp, bottomEnd = 18.dp))
+                    .clip(RoundedCornerShape(bottomStart = 12.dp, bottomEnd = 12.dp))
                     .background(palette.stackLip),
-            )
-        }
-        if (stack.widgets.size > 2) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(8.dp)
-                    .padding(horizontal = 24.dp)
-                    .align(Alignment.BottomCenter)
-                    .clip(RoundedCornerShape(bottomStart = 14.dp, bottomEnd = 14.dp))
-                    .background(palette.stackLip.copy(alpha = 0.65f)),
             )
         }
 
@@ -135,17 +124,17 @@ fun DualStackPanel(
             border = BorderStroke(1.dp, palette.border),
             modifier = Modifier
                 .fillMaxSize()
-                .padding(bottom = if (stack.widgets.size > 1) 4.dp else 0.dp),
+                .padding(bottom = if (stack.widgets.size > 1) 2.dp else 0.dp),
         ) {
             Column(modifier = Modifier.fillMaxSize()) {
                 BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
-                    val narrow = maxWidth < 270.dp
-                    val btnSize = if (narrow) 28 else 32
+                    val narrow = maxWidth < 250.dp
+                    val btnSize = if (narrow) 24 else 26
 
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = if (narrow) 8.dp else 10.dp, vertical = 5.dp),
+                            .padding(horizontal = if (narrow) 6.dp else 8.dp, vertical = 3.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
@@ -156,8 +145,8 @@ fun DualStackPanel(
                         ) {
                             Box(
                                 modifier = Modifier
-                                    .size(22.dp)
-                                    .clip(RoundedCornerShape(platformStyle.iconCornerDp.dp))
+                                    .size(19.dp)
+                                    .clip(RoundedCornerShape(6.dp))
                                     .background(widgetBadgeColor(activeWidget, isIos)),
                                 contentAlignment = Alignment.Center,
                             ) {
@@ -165,13 +154,13 @@ fun DualStackPanel(
                                     imageVector = widgetIcon(activeWidget),
                                     contentDescription = null,
                                     tint = Color.White,
-                                    modifier = Modifier.size(13.dp),
+                                    modifier = Modifier.size(12.dp),
                                 )
                             }
                             Text(
                                 text = if (narrow) activeWidget.shortTitle else activeWidget.title,
                                 color = palette.text,
-                                fontSize = if (narrow) 12.sp else 13.sp,
+                                fontSize = if (narrow) 11.sp else 12.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
@@ -180,7 +169,7 @@ fun DualStackPanel(
                                 Text(
                                     text = "${stack.activeIndex + 1}/${stack.widgets.size}",
                                     color = palette.muted,
-                                    fontSize = 11.sp,
+                                    fontSize = 10.sp,
                                     fontFamily = FontFamily.Monospace,
                                 )
                             }
@@ -188,7 +177,7 @@ fun DualStackPanel(
 
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(3.dp),
                         ) {
                             HeaderIconChip(
                                 icon = Icons.Rounded.KeyboardArrowUp,
@@ -212,13 +201,13 @@ fun DualStackPanel(
                             }
                             Surface(
                                 color = manageBg,
-                                shape = RoundedCornerShape(9.dp),
+                                shape = RoundedCornerShape(7.dp),
                                 modifier = Modifier
                                     .height(btnSize.dp)
                                     .clickable(enabled = !isLocked, onClick = onToggleManage),
                             ) {
                                 Box(
-                                    modifier = Modifier.padding(horizontal = if (narrow) 7.dp else 9.dp),
+                                    modifier = Modifier.padding(horizontal = if (narrow) 6.dp else 8.dp),
                                     contentAlignment = Alignment.Center,
                                 ) {
                                     Text(
@@ -232,7 +221,7 @@ fun DualStackPanel(
                                             isManaging -> Color.White
                                             else -> palette.text
                                         },
-                                        fontSize = 12.sp,
+                                        fontSize = 11.sp,
                                         fontWeight = FontWeight.SemiBold,
                                     )
                                 }
@@ -248,13 +237,19 @@ fun DualStackPanel(
                         .weight(1f)
                         .fillMaxWidth(),
                 ) {
+                    val isMap = activeWidget == WidgetId.NAV_MAP
                     VerticalPager(
                         state = pagerState,
                         // When interactive OSM map is active, allow panning the map cleanly; header ▲/▼ and pagination dots still switch stack immediately
-                        userScrollEnabled = !isManaging && stack.widgets.size > 1 && activeWidget != WidgetId.NAV_MAP,
+                        userScrollEnabled = !isManaging && stack.widgets.size > 1 && !isMap,
                         modifier = Modifier
                             .fillMaxSize()
-                            .padding(start = 10.dp, top = 7.dp, end = 18.dp, bottom = 7.dp),
+                            .padding(
+                                start = if (isMap) 3.dp else 6.dp,
+                                top = if (isMap) 3.dp else 4.dp,
+                                end = if (isMap) 9.dp else 11.dp,
+                                bottom = if (isMap) 3.dp else 4.dp,
+                            ),
                     ) { page ->
                         val widgetId = stack.widgets[page]
                         WidgetBodyContent(
@@ -270,16 +265,16 @@ fun DualStackPanel(
                     Column(
                         modifier = Modifier
                             .align(Alignment.CenterEnd)
-                            .padding(end = 6.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                            .padding(end = 3.dp),
+                        verticalArrangement = Arrangement.spacedBy(5.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
                         stack.widgets.forEachIndexed { idx, _ ->
                             val active = idx == stack.activeIndex
                             Box(
                                 modifier = Modifier
-                                    .width(6.dp)
-                                    .height(if (active) 20.dp else 8.dp)
+                                    .width(4.dp)
+                                    .height(if (active) 18.dp else 6.dp)
                                     .clip(RoundedCornerShape(999.dp))
                                     .background(if (active) platformStyle.accent else palette.muted.copy(alpha = 0.4f))
                                     .clickable { onJumpIndex(idx) },
@@ -432,38 +427,34 @@ fun DualStackPanel(
                     }
                 }
 
-                if (showSwipeHints) {
+                if (showSwipeHints && activeWidget != WidgetId.NAV_MAP) {
                     val nextWidget = stack.widgets[(stack.activeIndex + 1) % stack.widgets.size]
                     HorizontalDivider(color = palette.border)
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clickable(enabled = stack.widgets.size > 1, onClick = onSwipeUp)
-                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                            .padding(horizontal = 8.dp, vertical = 2.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Text(
                             text = if (stack.widgets.size > 1) {
-                                if (activeWidget == WidgetId.NAV_MAP) {
-                                    "Tap here or ▲▼ · Next: ${nextWidget.shortTitle}"
-                                } else {
-                                    "Swipe ▲▼ · Next: ${nextWidget.shortTitle}"
-                                }
+                                "Swipe ▲▼ · Next: ${nextWidget.shortTitle}"
                             } else if (isLocked) {
-                                "Driving · Shift to P to edit stack"
+                                "Shift to P to edit stack"
                             } else {
                                 "Tap + Stack to add widgets"
                             },
                             color = palette.muted,
-                            fontSize = 12.sp,
+                            fontSize = 10.sp,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
                         Box(
                             modifier = Modifier
-                                .width(32.dp)
-                                .height(4.dp)
+                                .width(26.dp)
+                                .height(3.dp)
                                 .clip(RoundedCornerShape(999.dp))
                                 .background(palette.muted.copy(alpha = 0.4f)),
                         )
@@ -479,19 +470,19 @@ private fun HeaderIconChip(
     icon: androidx.compose.ui.graphics.vector.ImageVector,
     contentDescription: String,
     enabled: Boolean,
-    sizeDp: Int = 32,
+    sizeDp: Int = 26,
     onClick: () -> Unit,
 ) {
     val palette = LocalAutomotivePalette.current
     Surface(
         color = palette.surfaceAlt.copy(alpha = if (enabled) 1f else 0.35f),
-        shape = RoundedCornerShape(9.dp),
+        shape = RoundedCornerShape(7.dp),
         modifier = Modifier
             .size(sizeDp.dp)
             .clickable(enabled = enabled, onClick = onClick),
     ) {
         Box(contentAlignment = Alignment.Center) {
-            Icon(icon, contentDescription = contentDescription, tint = palette.text, modifier = Modifier.size(17.dp))
+            Icon(icon, contentDescription = contentDescription, tint = palette.text, modifier = Modifier.size(15.dp))
         }
     }
 }
