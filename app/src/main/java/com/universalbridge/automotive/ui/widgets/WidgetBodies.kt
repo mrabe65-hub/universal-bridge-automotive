@@ -1444,12 +1444,6 @@ private fun GasVehicleWidget(
     val palette = LocalAutomotivePalette.current
     val v = state.vehicle
     val speedMph = state.navigation.speedMph
-    val gallonsRemaining = (v.tankCapacityGallons * (v.fuelPercent / 100.0))
-    val fuelAccent = when {
-        v.fuelPercent <= 15 -> Color(0xFFEF4444)
-        v.fuelPercent <= 30 -> Color(0xFFF59E0B)
-        else -> Color(0xFF34D399)
-    }
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val narrow = maxWidth < 250.dp
@@ -1458,127 +1452,32 @@ private fun GasVehicleWidget(
 
         Column(
             modifier = Modifier.fillMaxSize(),
-            verticalArrangement = Arrangement.spacedBy(if (compact) 5.dp else 8.dp),
+            verticalArrangement = Arrangement.spacedBy(if (compact) 5.dp else 7.dp),
         ) {
-            // Top Row: Fuel Range to Empty + Fuel Tank % & MPG
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.Bottom,
-            ) {
-                Column {
-                    Text(
-                        text = "FUEL RANGE",
-                        color = palette.muted,
-                        fontSize = if (spacious) 12.sp else 11.sp,
-                        fontWeight = FontWeight.Medium,
-                    )
-                    Row(verticalAlignment = Alignment.Bottom) {
-                        Text(
-                            text = "${v.rangeMiles}",
-                            color = palette.text,
-                            fontSize = when {
-                                narrow -> 22.sp
-                                spacious -> 32.sp
-                                else -> 26.sp
-                            },
-                            fontWeight = FontWeight.Bold,
-                        )
-                        Spacer(Modifier.width(4.dp))
-                        Text(
-                            text = "mi to empty",
-                            color = palette.muted,
-                            fontSize = if (narrow) 11.sp else 13.sp,
-                            modifier = Modifier.padding(bottom = 4.dp),
-                        )
-                    }
-                }
-                Column(horizontalAlignment = Alignment.End) {
-                    Text(
-                        text = "${v.fuelPercent}% Fuel",
-                        color = fuelAccent,
-                        fontSize = if (spacious) 16.sp else 14.sp,
-                        fontWeight = FontWeight.Bold,
-                    )
-                    Text(
-                        text = if (speedMph > 1) {
-                            "${"%.1f".format(v.instantMpg)} inst · ${"%.1f".format(v.avgMpg)} avg"
-                        } else {
-                            "${"%.1f".format(v.avgMpg)} avg MPG · ${"%.1f".format(gallonsRemaining)} gal"
-                        },
-                        color = palette.muted,
-                        fontSize = if (spacious) 12.sp else 11.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-            }
-
-            // Fuel Tank Gauge Bar (E / 1/2 / F)
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                val barHeight = if (spacious) 11.dp else 8.dp
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(barHeight)
-                        .clip(RoundedCornerShape(999.dp))
-                        .background(palette.border),
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth((v.fuelPercent / 100f).coerceIn(0f, 1f))
-                            .height(barHeight)
-                            .clip(RoundedCornerShape(999.dp))
-                            .background(
-                                Brush.horizontalGradient(
-                                    if (v.fuelPercent <= 20) {
-                                        listOf(Color(0xFFDC2626), Color(0xFFF59E0B))
-                                    } else {
-                                        listOf(Color(0xFFF59E0B), Color(0xFF10B981))
-                                    },
-                                ),
-                            ),
-                    )
-                }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    Text("E", color = palette.muted, fontSize = 10.sp, fontFamily = FontFamily.Monospace)
-                    Text("½", color = palette.muted, fontSize = 10.sp, fontFamily = FontFamily.Monospace)
-                    Text("F (${"%.1f".format(v.tankCapacityGallons)} gal)", color = palette.muted, fontSize = 10.sp, fontFamily = FontFamily.Monospace)
-                }
-            }
-
-            // Engine & Chassis Telemetry Grid (stretches to fill all remaining middle height)
-            Column(
+            // Automotive Instrument Cluster (Speedometer, Gear/Range, Tachometer, Fuel & Coolant bars)
+            VehicleInstrumentCluster(
+                vehicle = v,
+                speedMph = speedMph,
+                platformStyle = platformStyle,
+                compact = compact,
+                spacious = spacious,
                 modifier = Modifier
-                    .weight(1f)
+                    .weight(if (compact) 1.55f else 1.75f)
                     .fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                Row(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    MetricTile("Oil Life", "${v.oilLifePercent}% · OK", Modifier.weight(1f).fillMaxHeight(), spacious)
-                    MetricTile("Coolant", "${v.coolantTempF}°F", Modifier.weight(1f).fillMaxHeight(), spacious)
-                    MetricTile("Tires", "${v.tirePressurePsi} PSI", Modifier.weight(1f).fillMaxHeight(), spacious)
-                }
+            )
 
-                if (!compact) {
-                    Row(
-                        modifier = Modifier
-                            .weight(1f)
-                            .fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        MetricTile("Engine", "${v.engineRpm} RPM", Modifier.weight(1f).fillMaxHeight(), spacious)
-                        MetricTile("12V Batt", "${"%.1f".format(v.batteryVolts)}V", Modifier.weight(1f).fillMaxHeight(), spacious)
-                        MetricTile("Avg MPG", "${"%.1f".format(v.avgMpg)} mpg", Modifier.weight(1f).fillMaxHeight(), spacious)
-                    }
+            // Secondary Chassis & Fluids Telemetry Strip
+            Row(
+                modifier = Modifier
+                    .weight(0.55f)
+                    .fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                MetricTile("Oil Life", "${v.oilLifePercent}% · OK", Modifier.weight(1f).fillMaxHeight(), spacious)
+                MetricTile("Tires", "${v.tirePressurePsi} PSI", Modifier.weight(1f).fillMaxHeight(), spacious)
+                MetricTile("12V Batt", "${"%.1f".format(v.batteryVolts)}V", Modifier.weight(1f).fillMaxHeight(), spacious)
+                if (!narrow) {
+                    MetricTile("Avg MPG", "${"%.1f".format(v.avgMpg)}", Modifier.weight(1f).fillMaxHeight(), spacious)
                 }
             }
 
