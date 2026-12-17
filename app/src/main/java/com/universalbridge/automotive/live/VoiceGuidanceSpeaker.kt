@@ -72,6 +72,7 @@ class VoiceGuidanceSpeaker(context: Context) {
     }
 
     init {
+        cleanupStaleTempFiles()
         runCatching {
             tts = TextToSpeech(appContext) { status ->
                 if (status == TextToSpeech.SUCCESS) {
@@ -177,6 +178,7 @@ class VoiceGuidanceSpeaker(context: Context) {
         }
         tts = null
         releasePlaybackAndFocus(expectedUtteranceId = null)
+        cleanupStaleTempFiles()
     }
 
     private fun onSynthesisComplete(synthId: String) {
@@ -340,6 +342,14 @@ class VoiceGuidanceSpeaker(context: Context) {
             runCatching { if (file.exists()) file.delete() }
         }
         activeTempFile = null
+    }
+
+    private fun cleanupStaleTempFiles() {
+        runCatching {
+            appContext.cacheDir
+                ?.listFiles { file -> file.name.startsWith(SYNTH_PREFIX) && file.name.endsWith(".wav") }
+                ?.forEach { stale -> runCatching { stale.delete() } }
+        }
     }
 
     companion object {

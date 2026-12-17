@@ -129,7 +129,7 @@ fun DualStackPanel(
             Column(modifier = Modifier.fillMaxSize()) {
                 BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
                     val narrow = maxWidth < 250.dp
-                    val btnSize = if (narrow) 24 else 26
+                    val btnSize = if (narrow) 30 else 32
 
                     Row(
                         modifier = Modifier

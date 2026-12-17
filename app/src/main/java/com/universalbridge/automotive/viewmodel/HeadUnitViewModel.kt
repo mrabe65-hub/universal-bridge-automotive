@@ -34,7 +34,10 @@ import com.universalbridge.automotive.live.LiveDeviceTelemetry
 import com.universalbridge.automotive.live.LiveLocationProvider
 import com.universalbridge.automotive.live.LiveMediaCommsHub
 import com.universalbridge.automotive.live.LiveWeatherAndRoutingRepository
+import com.universalbridge.automotive.live.NavigationForegroundService
+import com.universalbridge.automotive.live.Obd2TelemetryProvider
 import com.universalbridge.automotive.live.VoiceGuidanceSpeaker
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -92,6 +95,7 @@ class HeadUnitViewModel(application: Application) : AndroidViewModel(application
     private val calendarRepository = LiveCalendarRepository(application)
     private val deviceStatusProvider = LiveDeviceStatusProvider(application)
     private val voiceSpeaker = VoiceGuidanceSpeaker(application)
+    private val obd2Provider = Obd2TelemetryProvider(application)
 
     val bridgeManager = BridgeManager()
     val session = bridgeManager.session
@@ -106,6 +110,7 @@ class HeadUnitViewModel(application: Application) : AndroidViewModel(application
     val liveAlbumArt: StateFlow<Bitmap?> = _liveAlbumArt.asStateFlow()
 
     private var usbReceiver: BroadcastReceiver? = null
+    private var searchJob: Job? = null
     private var lastWeatherFetchMs = 0L
     private var lastWeatherLat: Double? = null
     private var lastWeatherLon: Double? = null
@@ -171,6 +176,21 @@ class HeadUnitViewModel(application: Application) : AndroidViewModel(application
             }
         }
 
+        // Observe live OBD-II ELM327 telemetry when a paired Bluetooth adapter is connected
+        viewModelScope.launch {
+            obd2Provider.telemetry.collect { obd ->
+                session.applyObd2Telemetry(
+                    connected = obd.connected,
+                    adapterName = obd.adapterName,
+                    rpm = obd.rpm,
+                    speedMph = obd.speedMph,
+                    coolantTempF = obd.coolantTempF,
+                    fuelPercent = obd.fuelPercent,
+                    batteryVolts = obd.batteryVolts,
+                )
+            }
+        }
+
         // Observe live incoming message notifications from BridgeNotificationListenerService
         viewModelScope.launch {
             LiveMediaCommsHub.liveMessages.collect { messages ->
@@ -213,10 +233,12 @@ class HeadUnitViewModel(application: Application) : AndroidViewModel(application
                             isPlaying = true,
                         )
                     }
-                } else {
+                } else if (session.current.media.isPlaying) {
                     session.advanceMediaSecond()
                 }
-                session.advanceCallSecond()
+                if (session.current.communications.activeCallContact != null) {
+                    session.advanceCallSecond()
+                }
                 if (ticks % 3 == 0) {
                     val sysMusic = LiveMediaCommsHub.isSystemMusicActive(appContext)
                     if (_uiState.value.systemMusicActive != sysMusic) {
@@ -224,7 +246,10 @@ class HeadUnitViewModel(application: Application) : AndroidViewModel(application
                     }
                 }
                 if (ticks % 15 == 0) {
-                    _uiState.update { it.copy(deviceTelemetry = deviceStatusProvider.readTelemetry()) }
+                    val nextTelemetry = deviceStatusProvider.readTelemetry()
+                    if (_uiState.value.deviceTelemetry != nextTelemetry) {
+                        _uiState.update { it.copy(deviceTelemetry = nextTelemetry) }
+                    }
                 }
                 ticks += 1
             }
@@ -233,6 +258,8 @@ class HeadUnitViewModel(application: Application) : AndroidViewModel(application
 
     override fun onCleared() {
         locationProvider.stopUpdates()
+        obd2Provider.stopPolling()
+        NavigationForegroundService.stop(appContext)
         voiceSpeaker.shutdown()
         usbReceiver?.let { receiver ->
             runCatching { appContext.unregisterReceiver(receiver) }
@@ -278,6 +305,9 @@ class HeadUnitViewModel(application: Application) : AndroidViewModel(application
 
         if (hasBt) {
             refreshHardwareDevices()
+            obd2Provider.startPolling()
+        } else {
+            obd2Provider.stopPolling()
         }
 
         if (hasNotif) {
@@ -431,7 +461,8 @@ class HeadUnitViewModel(application: Application) : AndroidViewModel(application
         val nearLat = session.current.navigation.latitude
         val nearLon = session.current.navigation.longitude
 
-        viewModelScope.launch {
+        searchJob?.cancel()
+        searchJob = viewModelScope.launch {
             var results = LiveWeatherAndRoutingRepository.searchPlaces(
                 query = query,
                 nearLat = nearLat,
@@ -565,14 +596,19 @@ class HeadUnitViewModel(application: Application) : AndroidViewModel(application
 
             val distStr = TurnByTurnEngine.formatDistanceImperial(route.totalDistanceMeters)
             val etaStr = TurnByTurnEngine.formatDurationMinutes(route.totalDurationSec)
+            val destName = route.finalDestination?.name ?: "Destination"
+            val firstStep = route.currentStep?.instruction ?: "Proceed to the route"
+            NavigationForegroundService.startOrUpdate(
+                context = appContext,
+                title = "Navigating to $destName ($etaStr)",
+                subtitle = "$distStr · $firstStep",
+            )
             bridgeManager.logCustomEvent(
                 LifecycleStage.STACK,
                 "Turn-by-turn started (${stops.size} stop${if (stops.size > 1) "s" else ""}: $distStr, $etaStr)",
             )
 
             if (speakSummary && session.current.navigation.voiceGuidanceEnabled) {
-                val firstStep = route.currentStep?.instruction ?: "Proceed to the route"
-                val destName = route.finalDestination?.name ?: "your destination"
                 voiceSpeaker.speak("Starting navigation to $destName, $etaStr. $firstStep.")
             }
         }
@@ -580,6 +616,7 @@ class HeadUnitViewModel(application: Application) : AndroidViewModel(application
 
     fun clearTurnByTurnNavigation() {
         voiceSpeaker.stop()
+        NavigationForegroundService.stop(appContext)
         lastAnnouncedCueKey = null
         consecutiveOffRouteCount = 0
         firstOffRouteTimestampMs = 0L

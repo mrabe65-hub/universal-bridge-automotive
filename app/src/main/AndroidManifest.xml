@@ -22,6 +22,9 @@
     <!-- Live GPS position, heading, and vehicle speed -->
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
     <!-- Live upcoming calendar stops -->
     <uses-permission android:name="android.permission.READ_CALENDAR" />
@@ -51,7 +54,7 @@
     </queries>
 
     <application
-        android:allowBackup="true"
+        android:allowBackup="false"
         android:icon="@mipmap/ic_launcher"
         android:label="@string/app_name"
         android:roundIcon="@mipmap/ic_launcher"
@@ -87,6 +90,12 @@
                 android:name="android.hardware.usb.action.USB_DEVICE_ATTACHED"
                 android:resource="@xml/usb_device_filter" />
         </activity>
+
+        <!-- Foreground location service active during turn-by-turn navigation -->
+        <service
+            android:name=".live.NavigationForegroundService"
+            android:exported="false"
+            android:foregroundServiceType="location" />
 
         <!-- Notification Listener for live Now Playing MediaSessions and incoming message replies -->
         <service

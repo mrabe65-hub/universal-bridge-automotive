@@ -9,6 +9,7 @@ import android.location.Location
 import android.location.LocationListener
 import android.location.LocationManager
 import android.os.Build
+import android.os.HandlerThread
 import android.os.Looper
 import androidx.core.content.ContextCompat
 import com.universalbridge.automotive.core.navigation.GpsDriftFilter
@@ -32,14 +33,15 @@ data class LiveLocationFix(
  * [LocationManager] (zero Google Play Services requirement — works on phones,
  * tablets, and AOSP Android Automotive OS head units).
  *
- * Uses [GpsDriftFilter] to eliminate cell-tower/network ping-pong, low-accuracy noise,
- * teleport spikes, and stationary drift.
+ * Runs location callbacks and [GpsDriftFilter] processing on a dedicated background
+ * [HandlerThread] so GPS filtering never blocks the UI thread.
  */
 class LiveLocationProvider(private val context: Context) {
     private val locationManager =
         context.getSystemService(Context.LOCATION_SERVICE) as? LocationManager
 
     private val driftFilter = GpsDriftFilter()
+    private var gpsThread: HandlerThread? = null
     private var activeListener: LocationListener? = null
     private var activeCallback: ((LiveLocationFix) -> Unit)? = null
 
@@ -94,6 +96,10 @@ class LiveLocationProvider(private val context: Context) {
         }
         activeListener = listener
 
+        val workerThread = HandlerThread("UniversalBridgeGps").apply { start() }
+        gpsThread = workerThread
+        val gpsLooper = workerThread.looper ?: Looper.getMainLooper()
+
         var registeredHighPrecision = false
         val primaryProviders = buildList {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
@@ -113,7 +119,7 @@ class LiveLocationProvider(private val context: Context) {
                         1_000L,
                         1f,
                         listener,
-                        Looper.getMainLooper(),
+                        gpsLooper,
                     )
                     registeredHighPrecision = true
                 }
@@ -131,7 +137,7 @@ class LiveLocationProvider(private val context: Context) {
                     5_000L,
                     15f,
                     listener,
-                    Looper.getMainLooper(),
+                    gpsLooper,
                 )
                 registeredNetwork = true
             }
@@ -147,6 +153,10 @@ class LiveLocationProvider(private val context: Context) {
         if (listener != null) {
             runCatching { locationManager?.removeUpdates(listener) }
         }
+        gpsThread?.let { thread ->
+            runCatching { thread.quitSafely() }
+        }
+        gpsThread = null
         driftFilter.reset()
     }
 

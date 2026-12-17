@@ -36,12 +36,42 @@ data class LiveRouteResult(
 object LiveWeatherAndRoutingRepository {
     private const val CONNECT_TIMEOUT_MS = 9_000
     private const val READ_TIMEOUT_MS = 9_000
+    private const val WEATHER_CACHE_TTL_MS = 10 * 60 * 1_000L
+    private const val SEARCH_CACHE_TTL_MS = 5 * 60 * 1_000L
+    private const val MAX_CACHE_ENTRIES = 32
+    const val DEFAULT_OSRM_BASE_URL = "https://router.project-osrm.org"
+
+    /**
+     * Configurable OSRM routing endpoint so deployments can point to a self-hosted
+     * OSRM server without code changes.
+     */
+    @Volatile
+    var osrmBaseUrl: String = DEFAULT_OSRM_BASE_URL
+
+    private data class CacheEntry<T>(val value: T, val storedAtMs: Long)
+
+    private val weatherCache = java.util.concurrent.ConcurrentHashMap<String, CacheEntry<WeatherState>>()
+    private val placeSearchCache = java.util.concurrent.ConcurrentHashMap<String, CacheEntry<List<PlaceSearchResult>>>()
+
+    fun clearCaches() {
+        weatherCache.clear()
+        placeSearchCache.clear()
+    }
 
     suspend fun fetchLiveWeather(
         latitude: Double,
         longitude: Double,
         locationName: String,
     ): WeatherState? = withContext(Dispatchers.IO) {
+        val now = System.currentTimeMillis()
+        // Key by ~1 km grid cell so small GPS jitter hits the 10-minute weather cache
+        val cacheKey = String.format(Locale.US, "%.2f,%.2f", latitude, longitude)
+        weatherCache[cacheKey]?.let { entry ->
+            if (now - entry.storedAtMs < WEATHER_CACHE_TTL_MS) {
+                return@withContext entry.value.copy(locationName = locationName)
+            }
+        }
+
         val url = String.format(
             Locale.US,
             "https://api.open-meteo.com/v1/forecast?latitude=%.5f&longitude=%.5f" +
@@ -56,7 +86,10 @@ object LiveWeatherAndRoutingRepository {
                 jsonText = body,
                 locationName = locationName,
                 updatedAtLabel = LocalTime.now().format(DateTimeFormatter.ofPattern("h:mm a")),
-            )
+            ).also { parsed ->
+                if (weatherCache.size >= MAX_CACHE_ENTRIES) weatherCache.clear()
+                weatherCache[cacheKey] = CacheEntry(parsed, now)
+            }
         }.getOrNull()
     }
 
@@ -72,6 +105,21 @@ object LiveWeatherAndRoutingRepository {
     ): List<PlaceSearchResult> = withContext(Dispatchers.IO) {
         val trimmed = query.trim()
         if (trimmed.isEmpty()) return@withContext emptyList()
+        val now = System.currentTimeMillis()
+        val cacheKey = String.format(
+            Locale.US,
+            "%s|%.1f|%.1f|%d",
+            trimmed.lowercase(Locale.US),
+            nearLat ?: 0.0,
+            nearLon ?: 0.0,
+            limit,
+        )
+        placeSearchCache[cacheKey]?.let { entry ->
+            if (now - entry.storedAtMs < SEARCH_CACHE_TTL_MS) {
+                return@withContext entry.value
+            }
+        }
+
         val encoded = URLEncoder.encode(trimmed, "UTF-8")
         val viewboxParam = if (nearLat != null && nearLon != null) {
             val left = nearLon - 0.35
@@ -85,7 +133,12 @@ object LiveWeatherAndRoutingRepository {
         val url = "https://nominatim.openstreetmap.org/search?q=$encoded&format=jsonv2&addressdetails=1&limit=$limit$viewboxParam"
         runCatching {
             val body = httpGet(url)
-            parseNominatimResults(body)
+            parseNominatimResults(body).also { parsed ->
+                if (parsed.isNotEmpty()) {
+                    if (placeSearchCache.size >= MAX_CACHE_ENTRIES) placeSearchCache.clear()
+                    placeSearchCache[cacheKey] = CacheEntry(parsed, now)
+                }
+            }
         }.getOrDefault(emptyList())
     }
 
@@ -106,7 +159,8 @@ object LiveWeatherAndRoutingRepository {
             }
         }.joinToString(";")
 
-        val url = "https://router.project-osrm.org/route/v1/driving/$waypoints?overview=full&geometries=geojson&steps=true"
+        val base = osrmBaseUrl.trimEnd('/')
+        val url = "$base/route/v1/driving/$waypoints?overview=full&geometries=geojson&steps=true"
         runCatching {
             val body = httpGet(url)
             parseOsrmMultiStopRoute(body, stops)
@@ -119,9 +173,10 @@ object LiveWeatherAndRoutingRepository {
         destLat: Double,
         destLon: Double,
     ): LiveRouteResult? = withContext(Dispatchers.IO) {
+        val base = osrmBaseUrl.trimEnd('/')
         val url = String.format(
             Locale.US,
-            "https://router.project-osrm.org/route/v1/driving/%.5f,%.5f;%.5f,%.5f?overview=simplified&geometries=geojson",
+            "$base/route/v1/driving/%.5f,%.5f;%.5f,%.5f?overview=simplified&geometries=geojson",
             originLon,
             originLat,
             destLon,
@@ -455,19 +510,32 @@ object LiveWeatherAndRoutingRepository {
         LocalDateTime.parse(isoLocal).format(DateTimeFormatter.ofPattern("h a", Locale.US))
     }.getOrElse { isoLocal.takeLast(5) }
 
-    private fun httpGet(urlString: String): String {
-        val conn = (URL(urlString).openConnection() as HttpURLConnection).apply {
-            requestMethod = "GET"
-            connectTimeout = CONNECT_TIMEOUT_MS
-            readTimeout = READ_TIMEOUT_MS
-            setRequestProperty("User-Agent", "UniversalBridgeAutomotive/1.1 (Android; OpenStreetMap)")
+    private fun httpGet(urlString: String, maxRetries: Int = 2): String {
+        var lastError: Throwable? = null
+        for (attempt in 0..maxRetries) {
+            val conn = (URL(urlString).openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = CONNECT_TIMEOUT_MS
+                readTimeout = READ_TIMEOUT_MS
+                setRequestProperty("User-Agent", "UniversalBridgeAutomotive/1.1 (Android; OpenStreetMap)")
+            }
+            try {
+                val code = conn.responseCode
+                if (code in 200..299) {
+                    return conn.inputStream.bufferedReader().use { it.readText() }
+                }
+                val retryable = code == 429 || code in 500..599
+                lastError = IllegalStateException("HTTP $code from $urlString")
+                if (!retryable || attempt == maxRetries) throw lastError
+            } catch (err: Throwable) {
+                lastError = err
+                if (attempt == maxRetries) throw err
+            } finally {
+                conn.disconnect()
+            }
+            // Brief exponential backoff (250ms, 600ms) on transient network errors
+            runCatching { Thread.sleep(250L * (attempt + 1) * (attempt + 1)) }
         }
-        return try {
-            val code = conn.responseCode
-            check(code in 200..299) { "HTTP $code from $urlString" }
-            conn.inputStream.bufferedReader().use { it.readText() }
-        } finally {
-            conn.disconnect()
-        }
+        throw lastError ?: IllegalStateException("Failed GET $urlString")
     }
 }

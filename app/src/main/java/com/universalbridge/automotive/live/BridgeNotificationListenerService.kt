@@ -262,7 +262,11 @@ class BridgeNotificationListenerService : NotificationListenerService() {
                     val msgSender = bundle.getCharSequence("sender")?.toString()?.trim()?.takeIf { it.isNotBlank() }
                         ?: (
                             if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) {
-                                bundle.getParcelable<android.app.Person>("sender_person")?.name?.toString()?.trim()?.takeIf { it.isNotBlank() }
+                                androidx.core.os.BundleCompat.getParcelable(
+                                    bundle,
+                                    "sender_person",
+                                    android.app.Person::class.java,
+                                )?.name?.toString()?.trim()?.takeIf { it.isNotBlank() }
                             } else {
                                 null
                             }

@@ -394,6 +394,10 @@ class UnifiedSessionStore(
         speedMph: Int,
         mode: DriveMode,
     ): com.universalbridge.automotive.core.model.VehicleState {
+        // When a real OBD-II adapter is connected, preserve live ECU RPM & coolant temp
+        if (vehicle.obdConnected) {
+            return vehicle.copy(driveMode = mode)
+        }
         val rpmMultiplier = when (mode) {
             DriveMode.ECO -> 0.88
             DriveMode.NORMAL -> 1.0
@@ -423,6 +427,41 @@ class UnifiedSessionStore(
             instantMpg = roundedInstant,
             coolantTempF = coolant,
         )
+    }
+
+    fun applyObd2Telemetry(
+        connected: Boolean,
+        adapterName: String?,
+        rpm: Int? = null,
+        speedMph: Int? = null,
+        coolantTempF: Int? = null,
+        fuelPercent: Int? = null,
+        batteryVolts: Double? = null,
+    ) {
+        _state.update { s ->
+            val v = s.vehicle
+            val nextFuel = fuelPercent?.coerceIn(0, 100) ?: v.fuelPercent
+            val nextRange = if (fuelPercent != null) {
+                (v.tankCapacityGallons * (nextFuel / 100.0) * v.avgMpg).toInt().coerceAtLeast(0)
+            } else {
+                v.rangeMiles
+            }
+            val nextVehicle = v.copy(
+                obdConnected = connected,
+                obdAdapterName = if (connected) adapterName else null,
+                engineRpm = rpm ?: v.engineRpm,
+                coolantTempF = coolantTempF ?: v.coolantTempF,
+                fuelPercent = nextFuel,
+                rangeMiles = nextRange,
+                batteryVolts = batteryVolts ?: v.batteryVolts,
+            )
+            val nextNav = if (connected && speedMph != null) {
+                s.navigation.copy(speedMph = speedMph.coerceAtLeast(0))
+            } else {
+                s.navigation
+            }
+            if (nextVehicle == v && nextNav == s.navigation) s else s.copy(vehicle = nextVehicle, navigation = nextNav)
+        }
     }
 
     fun updateLiveRoute(
@@ -549,19 +588,34 @@ class UnifiedSessionStore(
         elapsedSec: Int = 0,
         isPlaying: Boolean = false,
     ) {
+        val clampedDuration = durationSec.coerceAtLeast(0)
+        val clampedElapsed = elapsedSec.coerceAtLeast(0)
         _state.update { s ->
-            s.copy(
-                media = s.media.copy(
-                    isLiveSession = isLive,
-                    liveAppName = appName,
-                    liveTitle = title,
-                    liveArtist = artist,
-                    liveAlbum = album,
-                    liveDurationSec = durationSec.coerceAtLeast(0),
-                    liveElapsedSec = elapsedSec.coerceAtLeast(0),
-                    liveIsPlaying = isPlaying,
-                ),
-            )
+            val m = s.media
+            if (m.isLiveSession == isLive &&
+                m.liveAppName == appName &&
+                m.liveTitle == title &&
+                m.liveArtist == artist &&
+                m.liveAlbum == album &&
+                m.liveDurationSec == clampedDuration &&
+                m.liveElapsedSec == clampedElapsed &&
+                m.liveIsPlaying == isPlaying
+            ) {
+                s
+            } else {
+                s.copy(
+                    media = m.copy(
+                        isLiveSession = isLive,
+                        liveAppName = appName,
+                        liveTitle = title,
+                        liveArtist = artist,
+                        liveAlbum = album,
+                        liveDurationSec = clampedDuration,
+                        liveElapsedSec = clampedElapsed,
+                        liveIsPlaying = isPlaying,
+                    ),
+                )
+            }
         }
     }
 

@@ -298,6 +298,8 @@ data class VehicleState(
     val tirePressurePsi: Int = 35,
     val batteryVolts: Double = 14.2,
     val engineRpm: Int = 750,
+    val obdConnected: Boolean = false,
+    val obdAdapterName: String? = null,
     val displayTheme: DisplayTheme = DisplayTheme.NIGHT,
 )
 
