@@ -5,32 +5,43 @@ import com.universalbridge.automotive.core.model.GeoPointData
 import com.universalbridge.automotive.core.model.TurnDirection
 import kotlin.math.atan2
 import kotlin.math.cos
-import kotlin.math.min
 import kotlin.math.pow
 import kotlin.math.roundToInt
 import kotlin.math.sin
 import kotlin.math.sqrt
+
+data class PolylineSnapResult(
+    val distanceMeters: Double,
+    val snappedPoint: GeoPointData,
+    val segmentIndex: Int,
+)
 
 data class NavigationProgressUpdate(
     val route: ActiveTurnByTurnRoute,
     val needsReroute: Boolean,
     val spokenAnnouncement: String? = null,
     val announcementKey: String? = null,
+    val snappedPosition: GeoPointData? = null,
+    val distanceFromRouteMeters: Double = 0.0,
 )
 
 /**
  * Pure, deterministic turn-by-turn GPS progression engine:
- * - Calculates distance to the upcoming maneuver and remaining trip totals.
+ * - Snaps the vehicle position onto the active route segment (true point-to-segment projection)
+ *   so straight roads with sparse vertices never trigger false off-route recalculations.
+ * - Uses accuracy-aware and stationary-safe off-route thresholds.
  * - Advances steps automatically when the vehicle reaches a maneuver point.
  * - Tracks completed intermediate stops in multi-destination routes.
- * - Flags off-route deviation so the ViewModel can auto-reroute via OSRM.
  * - Emits deduplicated advance/immediate spoken guidance cues.
  */
 object TurnByTurnEngine {
     private const val EARTH_RADIUS_METERS = 6_371_000.0
     private const val STEP_ADVANCE_THRESHOLD_METERS = 35.0
     private const val ARRIVAL_THRESHOLD_METERS = 45.0
-    private const val OFF_ROUTE_THRESHOLD_METERS = 110.0
+    private const val ROAD_SNAP_THRESHOLD_METERS = 35.0
+    private const val OFF_ROUTE_BASE_METERS = 65.0
+    private const val STATIONARY_OFF_ROUTE_METERS = 150.0
+    private const val MAX_ACCURACY_FOR_REROUTE_METERS = 50f
     private const val ADVANCE_CALLOUT_METERS = 480.0 // ~0.3 mi
     private const val IMMEDIATE_CALLOUT_METERS = 95.0 // ~300 ft
 
@@ -48,14 +59,81 @@ object TurnByTurnEngine {
         return 2.0 * EARTH_RADIUS_METERS * atan2(sqrt(h), sqrt(1.0 - h))
     }
 
+    /**
+     * Projects [pos] orthogonally onto every polyline segment (A -> B) and returns the
+     * closest snapped point and exact perpendicular distance in meters.
+     */
+    fun snapToPolyline(pos: GeoPointData, points: List<GeoPointData>): PolylineSnapResult? {
+        if (points.isEmpty()) return null
+        if (points.size == 1) {
+            return PolylineSnapResult(
+                distanceMeters = distanceMeters(pos, points[0]),
+                snappedPoint = points[0],
+                segmentIndex = 0,
+            )
+        }
+
+        var bestDist = Double.MAX_VALUE
+        var bestPoint = points[0]
+        var bestSegmentIdx = 0
+
+        for (i in 0 until points.lastIndex) {
+            val a = points[i]
+            val b = points[i + 1]
+            val candidate = closestPointOnSegment(pos, a, b)
+            val dist = distanceMeters(pos, candidate)
+            if (dist < bestDist) {
+                bestDist = dist
+                bestPoint = candidate
+                bestSegmentIdx = i
+            }
+        }
+        return PolylineSnapResult(
+            distanceMeters = bestDist,
+            snappedPoint = bestPoint,
+            segmentIndex = bestSegmentIdx,
+        )
+    }
+
+    private fun closestPointOnSegment(pos: GeoPointData, a: GeoPointData, b: GeoPointData): GeoPointData {
+        val refLatRad = Math.toRadians((a.latitude + b.latitude) * 0.5)
+        val cosLat = cos(refLatRad).coerceAtLeast(0.01)
+
+        val abX = Math.toRadians(b.longitude - a.longitude) * EARTH_RADIUS_METERS * cosLat
+        val abY = Math.toRadians(b.latitude - a.latitude) * EARTH_RADIUS_METERS
+        val apX = Math.toRadians(pos.longitude - a.longitude) * EARTH_RADIUS_METERS * cosLat
+        val apY = Math.toRadians(pos.latitude - a.latitude) * EARTH_RADIUS_METERS
+
+        val abLenSq = abX * abX + abY * abY
+        if (abLenSq <= 1e-6) return a
+
+        val t = ((apX * abX + apY * abY) / abLenSq).coerceIn(0.0, 1.0)
+        return GeoPointData(
+            latitude = a.latitude + (b.latitude - a.latitude) * t,
+            longitude = a.longitude + (b.longitude - a.longitude) * t,
+        )
+    }
+
     fun updateWithLocation(
         route: ActiveTurnByTurnRoute,
         currentPos: GeoPointData,
         lastAnnouncedKey: String?,
+        accuracyMeters: Float = 10f,
+        speedMph: Int = 25,
     ): NavigationProgressUpdate {
         if (route.arrived || route.steps.isEmpty()) {
             return NavigationProgressUpdate(route = route, needsReroute = false)
         }
+
+        // Compute true perpendicular distance to route segments and snap onto road centerline when close
+        val snap = snapToPolyline(currentPos, route.polylinePoints)
+        val distanceFromRoute = snap?.distanceMeters ?: 0.0
+        val snappedPos = if (snap != null && distanceFromRoute <= ROAD_SNAP_THRESHOLD_METERS) {
+            snap.snappedPoint
+        } else {
+            null
+        }
+        val effectivePos = snappedPos ?: currentPos
 
         var stepIdx = route.currentStepIndex.coerceIn(0, route.steps.lastIndex)
         var completedStops = route.completedStopCount
@@ -64,11 +142,11 @@ object TurnByTurnEngine {
         while (stepIdx < route.steps.lastIndex) {
             val step = route.steps[stepIdx]
             val nextStep = route.steps[stepIdx + 1]
-            val distToNextManeuver = distanceMeters(currentPos, nextStep.maneuverPoint)
+            val distToNextManeuver = distanceMeters(effectivePos, nextStep.maneuverPoint)
 
             if (step.turnDirection == TurnDirection.DEPART && stepIdx == 0 && route.steps.size > 1) {
                 // Immediately show the first real upcoming turn instead of "Head north" once moving
-                val distFromStart = distanceMeters(currentPos, step.maneuverPoint)
+                val distFromStart = distanceMeters(effectivePos, step.maneuverPoint)
                 if (distFromStart > 25.0 || distToNextManeuver <= step.distanceMeters + 20.0) {
                     stepIdx += 1
                     continue
@@ -86,7 +164,7 @@ object TurnByTurnEngine {
         }
 
         val finalStep = route.steps.last()
-        val distToFinal = distanceMeters(currentPos, finalStep.maneuverPoint)
+        val distToFinal = distanceMeters(effectivePos, finalStep.maneuverPoint)
         if (stepIdx == route.steps.lastIndex && distToFinal <= ARRIVAL_THRESHOLD_METERS) {
             val arrivedRoute = route.copy(
                 currentStepIndex = route.steps.lastIndex,
@@ -107,12 +185,14 @@ object TurnByTurnEngine {
                 needsReroute = false,
                 spokenAnnouncement = announcement,
                 announcementKey = key,
+                snappedPosition = snappedPos,
+                distanceFromRouteMeters = distanceFromRoute,
             )
         }
 
         // Compute distance to upcoming maneuver point
         val targetStep = route.steps[stepIdx]
-        val distToManeuver = distanceMeters(currentPos, targetStep.maneuverPoint)
+        val distToManeuver = distanceMeters(effectivePos, targetStep.maneuverPoint)
 
         // Compute remaining distance & duration across remaining steps
         var remainingDist = distToManeuver
@@ -126,9 +206,15 @@ object TurnByTurnEngine {
             remainingDur = targetStep.durationSec
         }
 
-        // Off-route check against nearest sampled polyline vertex
-        val minDistToRoute = minDistanceToPolyline(currentPos, route.polylinePoints)
-        val needsReroute = route.polylinePoints.size >= 2 && minDistToRoute > OFF_ROUTE_THRESHOLD_METERS
+        // Accuracy-aware & stationary-safe off-route check against nearest polyline segment
+        val clampedAcc = accuracyMeters.coerceIn(0f, 50f)
+        val effectiveOffRouteThreshold = OFF_ROUTE_BASE_METERS + clampedAcc
+        val needsReroute = when {
+            route.polylinePoints.size < 2 -> false
+            accuracyMeters > MAX_ACCURACY_FOR_REROUTE_METERS -> false
+            speedMph == 0 -> distanceFromRoute > STATIONARY_OFF_ROUTE_METERS && accuracyMeters <= 25f
+            else -> distanceFromRoute > effectiveOffRouteThreshold
+        }
 
         // Generate non-spammy spoken guidance milestones
         var spoken: String? = null
@@ -162,6 +248,8 @@ object TurnByTurnEngine {
             needsReroute = needsReroute,
             spokenAnnouncement = spoken,
             announcementKey = key,
+            snappedPosition = snappedPos,
+            distanceFromRouteMeters = distanceFromRoute,
         )
     }
 
@@ -221,13 +309,4 @@ object TurnByTurnEngine {
 
     private fun lerp(start: Double, end: Double, fraction: Double): Double =
         start + (end - start) * fraction.coerceIn(0.0, 1.0)
-
-    private fun minDistanceToPolyline(pos: GeoPointData, points: List<GeoPointData>): Double {
-        if (points.isEmpty()) return 0.0
-        var best = Double.MAX_VALUE
-        for (pt in points) {
-            best = min(best, distanceMeters(pos, pt))
-        }
-        return best
-    }
 }

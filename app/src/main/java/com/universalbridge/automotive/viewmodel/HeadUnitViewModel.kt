@@ -290,13 +290,77 @@ class HeadUnitViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
+    private var consecutiveOffRouteCount = 0
+    private var firstOffRouteTimestampMs = 0L
+
     private fun startLiveLocationTracking() {
         locationProvider.startUpdates { fix ->
             val applySpeed = _uiState.value.autoGpsSpeedLockout
             val wasLocked = session.current.isMotionLocked
+            var displayLat = fix.latitude
+            var displayLon = fix.longitude
+
+            // Advance active Turn-by-Turn route on stabilized GPS fixes
+            val activeNav = session.current.navigation.activeTurnByTurn
+            if (activeNav != null && !activeNav.arrived) {
+                val progress = TurnByTurnEngine.updateWithLocation(
+                    route = activeNav,
+                    currentPos = GeoPointData(fix.latitude, fix.longitude),
+                    lastAnnouncedKey = lastAnnouncedCueKey,
+                    accuracyMeters = fix.accuracyMeters,
+                    speedMph = fix.speedMph,
+                )
+                session.setActiveTurnByTurnRoute(progress.route)
+
+                // Snap the vehicle dot smoothly onto the road centerline when within 35 m of the route
+                progress.snappedPosition?.let { snapped ->
+                    displayLat = snapped.latitude
+                    displayLon = snapped.longitude
+                }
+
+                if (progress.spokenAnnouncement != null) {
+                    lastAnnouncedCueKey = progress.announcementKey
+                    if (session.current.navigation.voiceGuidanceEnabled) {
+                        voiceSpeaker.speak(progress.spokenAnnouncement)
+                    }
+                }
+
+                if (progress.needsReroute) {
+                    val now = System.currentTimeMillis()
+                    if (consecutiveOffRouteCount == 0) {
+                        firstOffRouteTimestampMs = now
+                    }
+                    consecutiveOffRouteCount += 1
+
+                    val sustainedOffRoute = consecutiveOffRouteCount >= 3 && (now - firstOffRouteTimestampMs) >= 4_000L
+                    if (sustainedOffRoute && now - lastRerouteMs >= 20_000L && !_uiState.value.isCalculatingRoute) {
+                        lastRerouteMs = now
+                        consecutiveOffRouteCount = 0
+                        firstOffRouteTimestampMs = 0L
+                        val remainingStops = activeNav.stops.drop(activeNav.completedStopCount)
+                        if (remainingStops.isNotEmpty()) {
+                            bridgeManager.logCustomEvent(
+                                LifecycleStage.STACK,
+                                "Confirmed off route (${progress.distanceFromRouteMeters.toInt()}m) — recalculating",
+                            )
+                            if (session.current.navigation.voiceGuidanceEnabled) {
+                                voiceSpeaker.speak("Rerouting.")
+                            }
+                            calculateAndStartMultiStopRoute(remainingStops, closePlanner = false, speakSummary = false)
+                        }
+                    }
+                } else {
+                    consecutiveOffRouteCount = 0
+                    firstOffRouteTimestampMs = 0L
+                }
+            } else {
+                consecutiveOffRouteCount = 0
+                firstOffRouteTimestampMs = 0L
+            }
+
             session.updateLiveGps(
-                latitude = fix.latitude,
-                longitude = fix.longitude,
+                latitude = displayLat,
+                longitude = displayLon,
                 speedMph = fix.speedMph,
                 bearingDeg = fix.bearingDeg,
                 locationLabel = resolvedAreaLabel,
@@ -315,39 +379,6 @@ class HeadUnitViewModel(application: Application) : AndroidViewModel(application
                     LifecycleStage.SAFETY,
                     "GPS detected movement (${fix.speedMph} mph) — NHTSA stack & keyboard lockout active",
                 )
-            }
-
-            // Advance active Turn-by-Turn route on live GPS fixes
-            val activeNav = session.current.navigation.activeTurnByTurn
-            if (activeNav != null && !activeNav.arrived) {
-                val progress = TurnByTurnEngine.updateWithLocation(
-                    route = activeNav,
-                    currentPos = GeoPointData(fix.latitude, fix.longitude),
-                    lastAnnouncedKey = lastAnnouncedCueKey,
-                )
-                session.setActiveTurnByTurnRoute(progress.route)
-
-                if (progress.spokenAnnouncement != null) {
-                    lastAnnouncedCueKey = progress.announcementKey
-                    if (session.current.navigation.voiceGuidanceEnabled) {
-                        voiceSpeaker.speak(progress.spokenAnnouncement)
-                    }
-                }
-
-                if (progress.needsReroute) {
-                    val now = System.currentTimeMillis()
-                    if (now - lastRerouteMs > 12_000L && !_uiState.value.isCalculatingRoute) {
-                        lastRerouteMs = now
-                        val remainingStops = activeNav.stops.drop(activeNav.completedStopCount)
-                        if (remainingStops.isNotEmpty()) {
-                            bridgeManager.logCustomEvent(LifecycleStage.STACK, "Off route — recalculating multi-stop turn-by-turn")
-                            if (session.current.navigation.voiceGuidanceEnabled) {
-                                voiceSpeaker.speak("Rerouting.")
-                            }
-                            calculateAndStartMultiStopRoute(remainingStops, closePlanner = false, speakSummary = false)
-                        }
-                    }
-                }
             }
 
             maybeRefreshAreaAndWeather(fix.latitude, fix.longitude, force = false)
@@ -550,6 +581,8 @@ class HeadUnitViewModel(application: Application) : AndroidViewModel(application
     fun clearTurnByTurnNavigation() {
         voiceSpeaker.stop()
         lastAnnouncedCueKey = null
+        consecutiveOffRouteCount = 0
+        firstOffRouteTimestampMs = 0L
         session.clearTurnByTurnNavigation()
         _uiState.update { it.copy(turnListVisible = false, searchMessage = null) }
         bridgeManager.logCustomEvent(LifecycleStage.STACK, "Ended turn-by-turn navigation")

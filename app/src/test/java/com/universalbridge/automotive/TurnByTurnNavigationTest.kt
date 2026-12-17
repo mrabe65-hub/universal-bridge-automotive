@@ -251,4 +251,143 @@ class TurnByTurnNavigationTest {
         )
         assertTrue(approachingTurn > arterial)
     }
+
+    @Test
+    fun `snapToPolyline uses true point-to-segment distance so long straight roads never trigger false reroutes`() {
+        // Straight 2.2 km highway segment with only 2 vertices
+        val segment = listOf(
+            GeoPointData(42.1000, -80.0850),
+            GeoPointData(42.1200, -80.0850),
+        )
+        // Vehicle right in the middle of the straight road (1.1 km from both vertices!)
+        val midRoad = GeoPointData(42.1100, -80.0850)
+        val snapExact = TurnByTurnEngine.snapToPolyline(midRoad, segment)
+        assertNotNull(snapExact)
+        assertTrue(snapExact!!.distanceMeters < 1.0)
+
+        // Vehicle drifted 15 m sideways -> snaps cleanly onto centerline
+        val slightDrift = GeoPointData(42.1100, -80.08482)
+        val snapDrift = TurnByTurnEngine.snapToPolyline(slightDrift, segment)!!
+        assertTrue(snapDrift.distanceMeters in 10.0..20.0)
+        assertEquals(-80.0850, snapDrift.snappedPoint.longitude, 0.00005)
+    }
+
+    @Test
+    fun `TurnByTurnEngine suppresses false reroutes on blurry GPS accuracy or stationary drift`() {
+        val stops = listOf(DestinationStop("s1", "Dest", "Main St", 42.1200, -80.0850))
+        val route = com.universalbridge.automotive.core.model.ActiveTurnByTurnRoute(
+            stops = stops,
+            steps = listOf(
+                com.universalbridge.automotive.core.model.TurnStep(
+                    index = 0,
+                    instruction = "Continue on Highway",
+                    roadName = "Highway",
+                    turnDirection = TurnDirection.STRAIGHT,
+                    distanceMeters = 2200.0,
+                    durationSec = 120.0,
+                    maneuverPoint = GeoPointData(42.1200, -80.0850),
+                ),
+            ),
+            polylinePoints = listOf(
+                GeoPointData(42.1000, -80.0850),
+                GeoPointData(42.1200, -80.0850),
+            ),
+            totalDistanceMeters = 2200.0,
+            totalDurationSec = 120.0,
+        )
+
+        // 1. Midpoint on long straight highway -> 0m off-route, snapped to road, no reroute
+        val onStraight = TurnByTurnEngine.updateWithLocation(
+            route = route,
+            currentPos = GeoPointData(42.1100, -80.0850),
+            lastAnnouncedKey = null,
+            accuracyMeters = 8f,
+            speedMph = 55,
+        )
+        assertFalse(onStraight.needsReroute)
+        assertNotNull(onStraight.snappedPosition)
+
+        // 2. Blurry 65m-accuracy fix drifting ~110m off road -> suppressed (no false reroute)
+        val blurryDrift = TurnByTurnEngine.updateWithLocation(
+            route = route,
+            currentPos = GeoPointData(42.1100, -80.0836),
+            lastAnnouncedKey = null,
+            accuracyMeters = 65f,
+            speedMph = 40,
+        )
+        assertFalse(blurryDrift.needsReroute)
+
+        // 3. Parked/stationary drifting ~95m -> suppressed (no reroute while parked)
+        val stationaryDrift = TurnByTurnEngine.updateWithLocation(
+            route = route,
+            currentPos = GeoPointData(42.1100, -80.0838),
+            lastAnnouncedKey = null,
+            accuracyMeters = 12f,
+            speedMph = 0,
+        )
+        assertFalse(stationaryDrift.needsReroute)
+    }
+
+    @Test
+    fun `GpsDriftFilter blocks network ping-pong, teleport spikes, and stationary jitter`() {
+        val filter = com.universalbridge.automotive.core.navigation.GpsDriftFilter()
+
+        // 1. Initial accurate GPS lock
+        val f1 = filter.filter(
+            com.universalbridge.automotive.core.navigation.RawGpsSample(
+                latitude = 42.1100,
+                longitude = -80.0850,
+                speedMph = 0,
+                bearingDeg = 0f,
+                accuracyMeters = 6f,
+                provider = "gps",
+                timestampMs = 10_000L,
+            ),
+        )
+        assertNotNull(f1)
+
+        // 2. Coarse cell-tower network fix 1s later -> rejected completely
+        val netFix = filter.filter(
+            com.universalbridge.automotive.core.navigation.RawGpsSample(
+                latitude = 42.1135,
+                longitude = -80.0810,
+                speedMph = 0,
+                bearingDeg = 0f,
+                accuracyMeters = 35f,
+                provider = "network",
+                timestampMs = 11_000L,
+            ),
+        )
+        assertEquals(null, netFix)
+
+        // 3. Impossible 400m single-fix GPS teleport spike in 1s -> rejected
+        val spike = filter.filter(
+            com.universalbridge.automotive.core.navigation.RawGpsSample(
+                latitude = 42.1140,
+                longitude = -80.0850,
+                speedMph = 35,
+                bearingDeg = 0f,
+                accuracyMeters = 10f,
+                provider = "gps",
+                timestampMs = 12_000L,
+            ),
+        )
+        assertEquals(null, spike)
+
+        // 4. Small 5m parked jitter while stationary -> holds steady coordinates
+        val jitter = filter.filter(
+            com.universalbridge.automotive.core.navigation.RawGpsSample(
+                latitude = 42.11004,
+                longitude = -80.08503,
+                speedMph = 0,
+                bearingDeg = 0f,
+                accuracyMeters = 8f,
+                provider = "gps",
+                timestampMs = 13_000L,
+            ),
+        )
+        assertNotNull(jitter)
+        assertEquals(42.1100, jitter!!.latitude, 0.000001)
+        assertEquals(-80.0850, jitter.longitude, 0.000001)
+    }
 }
